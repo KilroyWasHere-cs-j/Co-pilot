@@ -24,6 +24,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, ChildStdin, Command};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::callouts::Callout;
 use crate::query_model::Conversation;
 
 // ---------------------------------------------------------------------------
@@ -317,7 +320,7 @@ fn spawn_tts() -> Result<(Child, ChildStdin)> {
 // ---------------------------------------------------------------------------
 
 /// Runs forever: hold the key, talk, release, hear the answer.
-pub async fn run(convo: &mut Conversation) -> Result<()> {
+pub async fn run(convo: &mut Conversation, mut callouts: UnboundedReceiver<Callout>) -> Result<()> {
     // Fail early (with a clear message) if the speech tools aren't installed.
     for p in [WHISPER_EXE, WHISPER_MODEL] {
         if !Path::new(p).exists() {
@@ -337,6 +340,20 @@ pub async fn run(convo: &mut Conversation) -> Result<()> {
         // 20 ms polling = 50 checks/second: instant-feeling, negligible CPU.
         tokio::time::sleep(Duration::from_millis(20)).await;
         let down = is_down(key.vk);
+
+        // Deliver proactive callouts that arrived since the last tick.
+        while let Ok(c) = callouts.try_recv() {
+            // Never talk over the pilot: while the key is held, callouts are dropped
+            // (they would be stale by the time the pilot finishes anyway).
+            if down {
+                continue;
+            }
+            println!("[callout{}] {}", if c.urgent { "!" } else { "" }, c.text);
+            if c.urgent {
+                tts.stop(); // warnings cut off whatever is being said
+            }
+            let _ = tts.say(&c.text).await;
+        }
 
         if down && !was_down {
             // Key just went down. Shut the co-pilot up (so it doesn't talk over you) and start recording.

@@ -13,8 +13,10 @@
 //! * `knowledge`   - keyword search over the C-130J manual text.
 //! * `checklist`   - loads checklists from `checklists/*.toml` and tracks progress.
 //! * `query_model` - talks to the Claude API and executes the tools Claude calls.
+//! * `callouts`    - proactive rule-based callouts (altitude, gear, approach, takeoff).
 //! * `voice`       - push-to-talk, speech-to-text, text-to-speech.
 
+mod callouts;
 mod checklist;
 mod knowledge;
 mod query_model;
@@ -46,11 +48,28 @@ async fn main() -> Result<()> {
     let manual = Arc::new(knowledge::Manual::load("data/c130j_manual.txt")?);
     let client = query_model::Client::from_env()?; // reads ANTHROPIC_API_KEY
     let runner = checklist::Runner::new(checklist::load_dir("checklists")?);
+    let convo_state = state.clone(); // second handle for the callout monitor
     let mut convo = query_model::Conversation::new(client, state, manual, runner);
 
-    if mode.as_deref() == Some("voice") {
-        return voice::run(&mut convo).await;
+    // Proactive callouts run in the background in both modes. The monitor sends them down a
+    // channel; voice mode speaks them, text mode prints them. `COPILOT_CALLOUTS=off` disables.
+    let mut cfg = callouts::Config::load("callouts.toml")?;
+    if std::env::var("COPILOT_CALLOUTS").is_ok_and(|v| v == "off") {
+        cfg.enabled = false;
     }
+    let callout_rx = callouts::spawn(convo_state.clone(), cfg);
+
+    if mode.as_deref() == Some("voice") {
+        return voice::run(&mut convo, callout_rx).await;
+    }
+
+    // ---- Text mode: print callouts as they arrive, in a background task. -----
+    tokio::spawn(async move {
+        let mut rx = callout_rx;
+        while let Some(c) = rx.recv().await {
+            println!("\n[CALLOUT{}] {}", if c.urgent { "!" } else { "" }, c.text);
+        }
+    });
 
     // ---- Text mode: a simple read-ask-print loop. -------------------------
     println!("C-130J co-pilot ready. Type a question (Ctrl+C to quit).");

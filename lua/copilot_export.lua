@@ -98,9 +98,10 @@ function LuaExportAfterNextFrame()
   -- Units are SI as DCS provides them: metres, metres/second, radians.
   -- (The assistant converts to feet/knots when it speaks.)
   local snap = string.format(
-    '{"t":%.1f,"alt_msl_m":%.1f,"ias_ms":%.1f,"mach":%.3f,"heading_rad":%.4f,"pitch_rad":%.4f,"bank_rad":%.4f,"vs_ms":%.2f%s%s}',
+    '{"t":%.1f,"alt_msl_m":%.1f,"alt_agl_m":%.1f,"ias_ms":%.1f,"mach":%.3f,"heading_rad":%.4f,"pitch_rad":%.4f,"bank_rad":%.4f,"vs_ms":%.2f%s%s}',
     t,
     LoGetAltitudeAboveSeaLevel() or 0,
+    LoGetAltitudeAboveGroundLevel and LoGetAltitudeAboveGroundLevel() or 0,  -- radar altitude (m)
     LoGetIndicatedAirSpeed() or 0,
     LoGetMachNumber() or 0,
     sd.Heading or 0, sd.Pitch or 0, sd.Bank or 0,

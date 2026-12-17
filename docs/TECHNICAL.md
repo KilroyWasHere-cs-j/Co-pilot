@@ -44,11 +44,13 @@ Design principles:
 | `src/main.rs` | Entry point; mode selection (`text` / `voice` / `watch`). |
 | `src/telemetry.rs` | UDP listener -> `SharedState`; `watch` diagnostic. |
 | `src/knowledge.rs` | Manual loader + keyword search. |
+| `src/callouts.rs` | Proactive callouts: config, pure `Monitor` state machine, background task, tests. |
 | `src/checklist.rs` | Checklist loading, rule evaluation, `Runner` state machine, tests. |
 | `src/query_model.rs` | Claude API client, tool definitions, tool dispatch, tool-use loop. |
 | `src/voice.rs` | Push-to-talk, mic capture, whisper subprocess, TTS subprocess, voice loop. |
 | `lua/copilot_export.lua` | DCS-side exporter. Installed into the user's Saved Games. |
 | `checklists/*.toml` | Checklist data. |
+| `callouts.toml` | Callout thresholds (optional; defaults built in). |
 | `data/c130j_manual.txt` | Generated from the PDF (gitignored). |
 | `tools/` | Downloaded whisper.cpp + model (gitignored). |
 | `module_manuals/` | Source PDF. |
@@ -67,6 +69,7 @@ Dependencies (`Cargo.toml`): `tokio` (async runtime), `reqwest` (HTTP, rustls), 
 |---|---|---|
 | `t` | s | `LoGetModelTime()` |
 | `alt_msl_m` | m | `LoGetAltitudeAboveSeaLevel()` |
+| `alt_agl_m` | m | `LoGetAltitudeAboveGroundLevel()` (radar altitude) |
 | `ias_ms` | m/s | `LoGetIndicatedAirSpeed()` |
 | `mach` | - | `LoGetMachNumber()` |
 | `heading_rad`, `pitch_rad`, `bank_rad` | rad | `LoGetSelfData()` |
@@ -226,3 +229,65 @@ polling, and TTS child were compiled but **not yet exercised on real hardware**.
 - Manual search is purely lexical.
 - Voice loop is half-duplex and single-threaded.
 - API key is read from the environment only; there is no retry/backoff on API errors.
+
+## 10. Proactive callouts (`callouts.rs`)
+
+**Why rules, not the LLM:** latency (no HTTPS round trip), cost (zero API calls), determinism (testable).
+Claude is not told about callouts; it can't answer "why did you say that?" (possible future work: append each
+callout to `Conversation.messages`).
+
+**Why these callouts:** the module already voices ACAWS/TAWS alerts (manual p.155-160: BANK ANGLE, SINK RATE,
+TOO LOW GEAR/FLAPS, OVERSPEED, 1,000 TO GO ...). We only add calls it doesn't make, to avoid double-talk.
+
+### Data flow
+
+```
+SharedState --(poll 100 ms, only NEW `t`)--> Monitor::update(&Value) -> Vec<Callout>
+   -> mpsc::UnboundedSender --> text mode: println task
+                           \--> voice mode: drained each 20 ms tick in voice::run
+```
+
+`spawn()` skips packets whose sim-time `t` equals the last processed one (we poll 10 Hz, DCS sends ~4 Hz;
+reprocessing a stale packet would look like "no change" and corrupt edge detection).
+
+### `Monitor` semantics
+
+- **Snapshot (`Snap`):** SI telemetry converted to ft / kt / fpm. Every field is `Option`; a rule that needs a
+  missing field silently doesn't fire. `gear_up` = `cockpit.gear_lever > 0.5` (UP=1.0 per the module's key bindings;
+  the equivalence of the *argument* value to the *command* value is an assumption to verify with `watch`).
+- **Edge detection:** `crossed_down(prev, cur, thr)` = `prev > thr && cur <= thr` (and `crossed_up`). Only the
+  previous packet is kept.
+- **Guards:** time going backwards or a gap > 5 s sim-time resets (pause/slew/restart cannot fake a crossing);
+  approach calls require AGL > 50 ft **and** vs < -200 fpm; takeoff calls require AGL < 100 ft;
+  a per-key 15 s sim-time cooldown suppresses threshold jitter.
+- **Merging:** all parts firing at one altitude (altitude call + gear warning + sink warning) are joined into a
+  single `Callout`, so an urgent warning can't cut off its own altitude call. `urgent` if any part is.
+- **Delivery contract:** `urgent` -> `Speaker::stop()` then say; otherwise queued behind current speech. Callouts
+  arriving while PTT is held are dropped.
+
+### Rules
+
+| Rule | Trigger | Config |
+|---|---|---|
+| Radar altitude | descending through each of `altitude.radar_callouts_ft` | default 1000, 500 |
+| Gear check | descending through `approach.gear_check_agl_ft` with gear lever UP -> urgent | 1000 |
+| Stable approach | descending through `approach.stable_check_agl_ft` with sink > `max_sink_fpm` -> urgent | 500, 1000 fpm |
+| Altitude passing | MSL crossing `altitude.passing_ft`, either direction | 10000 |
+| Takeoff speeds | IAS rising through `takeoff.alive_kt` / `v1_kt` / `vr_kt` while AGL < 100 ft | 80; v1/vr unset |
+
+All thresholds are preferences, not manual figures; the TOML says so. `Config` uses `#[serde(default)]`
+throughout, so a partial or absent file is fine; a malformed file is a startup error.
+
+### Adding a callout
+
+1. Make sure the needed value is in the telemetry (`copilot_export.lua`) and in `Snap`.
+2. Add a method like `approach_calls` and call it from `Monitor::update`.
+3. Add config fields (with defaults) if it has thresholds.
+4. Unit-test it by feeding `pkt(...)` sequences to a `Monitor` (see `callouts::tests`) - no sim needed.
+
+### Limits
+
+- Needs `alt_agl_m` from the updated Lua; `LoGetAltitudeAboveGroundLevel` behaviour for this module is unverified.
+- Only the last packet is remembered, so slow trends (e.g. "airspeed decaying") aren't detectable yet.
+- No flap-state callouts: the lever-to-percent mapping is uncalibrated.
+- Voice mode drains callouts only between utterances, so one arriving mid-LLM-call is delivered afterwards.

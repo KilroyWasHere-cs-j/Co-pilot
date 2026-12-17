@@ -141,7 +141,31 @@ Items the co-pilot can **see** in your cockpit are ticked off automatically. If 
 
 ---
 
-## 4. Available checklists
+## 4. Proactive callouts
+
+With DCS running, the co-pilot speaks up on its own (voice mode) or prints `[CALLOUT]` lines (text mode):
+
+| When | It says | Style |
+|---|---|---|
+| Descending through 1000 and 500 ft radar altitude | "One thousand feet" | normal |
+| Descending through 1000 ft with the **gear lever up** | "One thousand feet. Gear is up" | **urgent** |
+| Descending through 500 ft faster than 1000 ft/min | "Five hundred feet. Sink rate 1500, unstable" | **urgent** |
+| Passing 10,000 ft (up or down) | "Passing ten thousand" | normal |
+| Takeoff roll through 80 kt | "80 knots, airspeed alive" | normal |
+| Takeoff roll through V1 / Vr *(only if you set them)* | "V one" / "Rotate" | urgent |
+
+**Urgent** calls interrupt whatever is being said; normal ones wait their turn. The co-pilot stays quiet
+while you hold the push-to-talk key.
+
+The aircraft already announces its own warnings (bank angle, sink rate, too-low gear/flaps, overspeed,
+"1,000 to go"), so those are intentionally **not** repeated.
+
+**Tune it:** edit [`callouts.toml`](../callouts.toml) - every threshold is there, and each is a preference, not
+a figure from the manual. V1/Vr depend on weight and flaps, so set `v1_kt` / `vr_kt` per flight (they are off by
+default). Turn all callouts off with `callouts.toml: enabled = false`, or for one run with
+`$env:COPILOT_CALLOUTS = "off"`.
+
+## 5. Available checklists
 
 | Name | Notes |
 |---|---|
@@ -153,7 +177,7 @@ All are marked **DRAFT**. To add or change checklists, see the *Checklist file f
 
 ---
 
-## 5. Known limits
+## 6. Known limits
 
 - **Not yet flown in DCS.** The data bridge and voice path have been built and unit-tested, but not
   verified in a live sim session. Expect a calibration pass (see below).
@@ -161,13 +185,16 @@ All are marked **DRAFT**. To add or change checklists, see the *Checklist file f
   Run `cargo run -- watch`, flip those switches in the cockpit, and compare the printed values with
   the ones in `checklists/*.toml`.
 - **Gauges aren't read yet** (engine NG/MGT, start timer), so those checklist items are spoken confirmations.
+- **Callouts are only as good as the data.** They need `alt_agl_m` (radar altitude) and the gear lever value from the
+  Lua exporter; if DCS doesn't supply them the related callouts simply never fire. Re-install the updated
+  `copilot_export.lua` (it gained `alt_agl_m`).
 - **One question at a time.** While the co-pilot is thinking (a few seconds), a new key press is ignored.
 - **It can be wrong.** It's told never to invent numbers and to say so when the manual doesn't cover
   something, but always verify against the manual for anything important.
 - **Cost.** Each question is a Claude API call, and the conversation history grows through a session.
   Restart the program for a fresh, cheaper conversation.
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -181,7 +208,7 @@ All are marked **DRAFT**. To add or change checklists, see the *Checklist file f
 | Nothing is spoken | Test Windows voices with the voice-list command in section 2. |
 | Wrong default mic | Set it in Windows *Settings > System > Sound > Input*. |
 
-## 7. Privacy
+## 8. Privacy
 
 - The microphone stream is open while voice mode runs, but audio is **only kept while you hold the key**, saved to a temp file for recognition, and never uploaded.
 - Sent to Anthropic's API: the recognized text, your live flight/cockpit values when Claude asks for them, and manual excerpts it searches for.

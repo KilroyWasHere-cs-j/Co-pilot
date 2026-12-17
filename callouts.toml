@@ -1,0 +1,32 @@
+# PROACTIVE CALLOUT SETTINGS (read at startup; delete this file to use built-in defaults).
+#
+# These are pilot-monitoring style calls the C-130J does NOT make itself. The module already
+# speaks its own ACAWS/TAWS alerts (BANK ANGLE, SINK RATE, TOO LOW GEAR/FLAPS, OVERSPEED,
+# "1,000 TO GO", ...), so those are deliberately NOT duplicated here.
+#
+# Every number below is an adjustable preference, NOT a figure from the manual.
+# Altitudes are feet, speeds are knots, vertical speed is feet/minute.
+
+enabled = true
+
+[altitude]
+# Called when descending through these radar altitudes (feet AGL), airborne only.
+radar_callouts_ft = [1000, 500]
+# Called when passing these MSL altitudes, climbing or descending.
+passing_ft = [10000]
+
+[approach]
+# Descending through this radar altitude with the gear lever UP: urgent "Gear is up".
+# (The module's own TOO LOW GEAR warning only triggers below 245 ft.)
+gear_check_agl_ft = 1000
+# Stable-approach check: descending through this radar altitude faster than max_sink_fpm
+# gives an urgent "Sink rate N, unstable".
+stable_check_agl_ft = 500
+max_sink_fpm = 1000
+
+[takeoff]
+# Airspeed callouts on the takeoff roll (rising through the value, near the ground).
+alive_kt = 80
+# V1/Vr depend on weight and flap setting, so they are OFF until you set them for the flight:
+# v1_kt = 105
+# vr_kt = 110
