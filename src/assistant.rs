@@ -1,21 +1,28 @@
 //! The single front door for everything the pilot says or types.
 //!
 //! ```text
-//!   pilot text ──► intents::parse ──hit──► checklist Runner ──► spoken reply   (instant, free)
+//!   pilot text ──► intents::parse ──hit──► checklist Runner / navigation answer /
+//!                       │                  CNI key presses                        (instant, free)
 //!                       │ no match
 //!                       ▼
 //!                  Brain (CLI or API) ──► spoken reply                          (a few seconds)
 //! ```
 //!
 //! Voice mode and text mode both call [`Assistant::ask`] and don't care which path answered.
+//!
+//! Note the safety design: the AI brain can only *talk*. Everything that changes anything in the
+//! sim (checklist steps, CNI key presses) is triggered by explicit, rule-matched pilot commands.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::Result;
 
 use crate::checklist::Runner;
 use crate::cli_brain::CliBrain;
+use crate::cni::{self, CniLink};
 use crate::intents::{self, Intent};
+use crate::nav;
 use crate::query_model::Conversation;
 use crate::telemetry::SharedState;
 
@@ -42,41 +49,112 @@ pub struct Assistant {
     /// Shared with the brain (the API backend's tools and the CLI backend's prompt use it too).
     checklists: Arc<Mutex<Runner>>,
     state: SharedState,
+    /// Sends key presses to the sim. `None` if the module files couldn't be read.
+    cni: Option<Arc<CniLink>>,
 }
 
 impl Assistant {
-    pub fn new(brain: Brain, checklists: Arc<Mutex<Runner>>, state: SharedState) -> Self {
-        Self { brain, checklists, state }
+    pub fn new(brain: Brain, checklists: Arc<Mutex<Runner>>, state: SharedState, cni: Option<Arc<CniLink>>) -> Self {
+        Self { brain, checklists, state, cni }
     }
 
     /// Returns the text to show and speak.
     pub async fn ask(&mut self, text: &str) -> Result<String> {
-        // Fast path: recognized commands never touch the network.
-        if let Some(reply) = self.try_intent(text) {
-            return Ok(reply);
+        // Fast path: recognized commands never touch the network. The checklist lock is held
+        // only while parsing and is released before any `.await`.
+        let intent = {
+            let ck = self.checklists.lock().unwrap();
+            intents::parse(text, &ck)
+        };
+        match intent {
+            Some(i) => Ok(self.run_intent(i).await),
+            None => self.brain.ask(text).await,
         }
-        self.brain.ask(text).await
     }
 
-    /// Runs a recognized command against the checklist runner, or returns `None` if the
-    /// text isn't a command. The std `Mutex` guard is dropped before any `.await`.
-    fn try_intent(&self, text: &str) -> Option<String> {
+    async fn run_intent(&mut self, intent: Intent) -> String {
         let snap = self.state.read().unwrap().clone();
+        match intent {
+            Intent::Nav(q) => nav::answer(q, &snap),
+            Intent::Cni(keys) => self.press(&keys),
+            Intent::CniDirect(ident) => self.cni_direct(&ident).await,
+            checklist_intent => self.run_checklist_intent(checklist_intent, &snap),
+        }
+    }
+
+    /// The checklist-related intents. (Separate so the `Mutex` guard's scope is obvious.)
+    fn run_checklist_intent(&self, intent: Intent, snap: &serde_json::Value) -> String {
         let mut ck = self.checklists.lock().unwrap();
-        let intent = intents::parse(text, &ck)?;
-        Some(match intent {
-            Intent::Start(name) => ck.start(&name, &snap).map(|r| r.spoken).unwrap_or_else(|e| format!("{e}")),
+        match intent {
+            Intent::Start(name) => ck.start(&name, snap).map(|r| r.spoken).unwrap_or_else(|e| format!("{e}")),
             Intent::Which(names) => format!("Which one? {}.", names.join(", ")),
-            Intent::Complete => ck.complete(false, &snap).map(|r| r.spoken).unwrap_or_else(|e| format!("{e}")),
-            Intent::Skip => ck.complete(true, &snap).map(|r| r.spoken).unwrap_or_else(|e| format!("{e}")),
-            Intent::Repeat => ck.status(&snap).spoken,
+            Intent::Complete => ck.complete(false, snap).map(|r| r.spoken).unwrap_or_else(|e| format!("{e}")),
+            Intent::Skip => ck.complete(true, snap).map(|r| r.spoken).unwrap_or_else(|e| format!("{e}")),
+            Intent::Repeat => ck.status(snap).spoken,
             Intent::Abort => ck.abort().spoken,
             Intent::List => {
                 let names = ck.names();
                 format!("I have {} checklists: {}.", names.len(), names.join(", "))
             }
-        })
+            // Nav / Cni / CniDirect are handled in `run_intent`.
+            _ => String::new(),
+        }
     }
+
+    /// Sends keys to the CNI-MU and describes what was pressed.
+    fn press(&self, keys: &[String]) -> String {
+        let Some(link) = &self.cni else { return "CNI control isn't available: I couldn't read the module files.".into() };
+        match link.press(keys) {
+            Ok(()) => spoken_keys(keys),
+            Err(e) => format!("Couldn't press that: {e}"),
+        }
+    }
+
+    /// "CNI direct to <ident>": press DIR, find the DIRECT TO line on the screen, type the
+    /// identifier, select that line. It never presses EXEC: the pilot confirms that explicitly.
+    async fn cni_direct(&mut self, ident: &str) -> String {
+        let Some(link) = self.cni.clone() else { return "CNI control isn't available: I couldn't read the module files.".into() };
+        let keys = match cni::text_to_keys(ident) {
+            Ok(k) => k,
+            Err(e) => return format!("Can't type that: {e}"),
+        };
+        if let Err(e) = link.press(&["DIR".into()]) {
+            return format!("Couldn't press DIR: {e}");
+        }
+        // Give the screen time to change, then look for the DIRECT TO line.
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let lsk = {
+            let st = self.state.read().unwrap();
+            let blocks: Vec<String> = st["cni"]["blocks"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+            cni::lsk_for(&blocks, "DIRECT TO")
+        };
+        if let Err(e) = link.press(&keys) {
+            return format!("Couldn't type the identifier: {e}");
+        }
+        match lsk {
+            Some(lsk) => {
+                // Wait for the typing (each key takes ~0.16 s in the Lua queue) before selecting the line.
+                tokio::time::sleep(Duration::from_millis(300 + 170 * keys.len() as u64)).await;
+                let _ = link.press(&[lsk.clone()]);
+                format!("Direct to {ident} entered on {lsk}. Say CNI execute to confirm.")
+            }
+            None => format!("Pressed direct and typed {ident}. I can't tell which line key is DIRECT TO, so select it yourself, then say CNI execute."),
+        }
+    }
+}
+
+/// "LEGS." / "Left 3." / "Typed K S E A."
+fn spoken_keys(keys: &[String]) -> String {
+    if keys.len() == 1 {
+        let k = &keys[0];
+        if let (Some(side), Some(n)) = (k.get(..1), k.get(1..)) {
+            if n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && (side == "L" || side == "R") {
+                return format!("{} {n}.", if side == "L" { "Left" } else { "Right" });
+            }
+        }
+        return format!("{}.", k.to_lowercase());
+    }
+    format!("Typed {}.", keys.join(" "))
 }
 
 #[cfg(test)]
@@ -88,15 +166,19 @@ mod tests {
     use std::sync::RwLock;
 
     /// Builds an assistant whose brain would fail if reached - proving the fast path never calls it.
-    fn assistant() -> Assistant {
-        let state: SharedState = Arc::new(RwLock::new(json!({"cockpit": {"gear_lever": 0.0}})));
+    fn assistant_with(state: serde_json::Value) -> Assistant {
+        let state: SharedState = Arc::new(RwLock::new(state));
         let ck = Arc::new(Mutex::new(Runner::new(load_dir("checklists").unwrap())));
         let manual = Arc::new(Manual::load("data/c130j_manual.txt").unwrap());
         // Point the CLI backend at a nonexistent program: any attempt to use the brain errors out.
         // SAFETY: tests in this module only ever set this same value, so concurrent sets agree.
         unsafe { std::env::set_var("COPILOT_CLAUDE_PATH", "no-such-claude") };
         let brain = CliBrain::new(state.clone(), manual, ck.clone());
-        Assistant::new(Brain::Cli(brain), ck, state)
+        Assistant::new(Brain::Cli(brain), ck, state, None)
+    }
+
+    fn assistant() -> Assistant {
+        assistant_with(json!({"cockpit": {"gear_lever": 0.0}}))
     }
 
     #[tokio::test]
@@ -113,5 +195,28 @@ mod tests {
     async fn unrecognized_text_reaches_the_brain() {
         let mut a = assistant();
         assert!(a.ask("how does the bleed air system work").await.is_err()); // brain unavailable => error, so it WAS called
+    }
+
+    #[tokio::test]
+    async fn navigation_questions_are_answered_instantly_from_the_route() {
+        const NM: f64 = 1852.0;
+        let mut st = json!({"pos_x": 0.0, "pos_z": 0.0, "heading_rad": 0.0, "gs_ms": 154.3, "route": {"goto": 2, "pts": [[0.0, -NM], [0.0, 24.0 * NM]]}});
+        nav::derive(&mut st);
+        let mut a = assistant_with(st);
+        assert_eq!(a.ask("how far to the next waypoint").await.unwrap(), "Waypoint 2 is 24 miles away.");
+        assert!(a.ask("what heading to the next waypoint").await.unwrap().contains("bearing 090"));
+    }
+
+    #[tokio::test]
+    async fn cni_commands_without_a_link_say_so_instead_of_failing() {
+        let mut a = assistant();
+        assert!(a.ask("CNI legs").await.unwrap().contains("isn't available"));
+    }
+
+    #[test]
+    fn key_press_phrasing() {
+        assert_eq!(spoken_keys(&["LEGS".into()]), "legs.");
+        assert_eq!(spoken_keys(&["L3".into()]), "Left 3.");
+        assert_eq!(spoken_keys(&["K".into(), "S".into()]), "Typed K S.");
     }
 }

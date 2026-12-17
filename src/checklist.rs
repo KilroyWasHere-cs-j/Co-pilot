@@ -461,6 +461,11 @@ mod tests {
                     if let Some(name) = a.key.strip_prefix("cockpit.") {
                         assert!(lua.contains(&format!("{name} =")), "{}: {} not exported by Lua", c.name, a.key);
                     }
+                    // engine.<param><n>, e.g. engine.ng3 -> the Lua's ENGINE_PARAMS must define "ng = ...".
+                    if let Some(name) = a.key.strip_prefix("engine.") {
+                        let base = name.trim_end_matches(|ch: char| ch.is_ascii_digit());
+                        assert!(lua.contains(&format!("{base} = \"eng_%d_")), "{}: {} not exported by Lua", c.name, a.key);
+                    }
                 }
             }
         }

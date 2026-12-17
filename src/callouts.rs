@@ -54,6 +54,19 @@ pub struct Config {
     pub altitude: AltitudeCfg,
     pub approach: ApproachCfg,
     pub takeoff: TakeoffCfg,
+    pub navigation: NavCfg,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct NavCfg {
+    /// Distances (nm) at which to announce the approach to the active waypoint.
+    pub callouts_nm: Vec<f64>,
+}
+impl Default for NavCfg {
+    fn default() -> Self {
+        Self { callouts_nm: vec![10.0, 1.0] }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,7 +94,7 @@ pub struct TakeoffCfg {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: true, altitude: Default::default(), approach: Default::default(), takeoff: Default::default() }
+        Self { enabled: true, altitude: Default::default(), approach: Default::default(), takeoff: Default::default(), navigation: Default::default() }
     }
 }
 impl Default for AltitudeCfg {
@@ -143,6 +156,9 @@ struct Snap {
     vs_fpm: Option<f64>,
     /// `Some(true)` = gear lever UP. From cockpit arg 126 (UP=1.0, DOWN=0.0).
     gear_up: Option<bool>,
+    /// Active waypoint number and distance to it (from the derived `nav` object).
+    wpt: Option<u32>,
+    wpt_nm: Option<f64>,
 }
 
 impl Snap {
@@ -156,6 +172,8 @@ impl Snap {
             ias_kt: num("ias_ms").map(|m| m * MS_TO_KT),
             vs_fpm: num("vs_ms").map(|m| m * MS_TO_FPM),
             gear_up: v.pointer("/cockpit/gear_lever").and_then(Value::as_f64).map(|g| g > 0.5),
+            wpt: v.pointer("/nav/wpt").and_then(Value::as_u64).map(|w| w as u32),
+            wpt_nm: v.pointer("/nav/dist_nm").and_then(Value::as_f64),
         })
     }
 }
@@ -204,6 +222,7 @@ impl Monitor {
         self.approach_calls(&prev, &cur, &mut out);
         self.passing_calls(&prev, &cur, &mut out);
         self.takeoff_calls(&prev, &cur, &mut out);
+        self.nav_calls(&prev, &cur, &mut out);
         out
     }
 
@@ -264,6 +283,19 @@ impl Monitor {
         }
     }
 
+    /// "Waypoint 3, ten miles" as the active waypoint gets close. Edge-triggered, and only while the
+    /// active waypoint is unchanged between the two packets (so sequencing to the next waypoint
+    /// can't look like a sudden jump in distance).
+    fn nav_calls(&mut self, prev: &Snap, cur: &Snap, out: &mut Vec<Callout>) {
+        let (Some(w), true) = (cur.wpt, cur.wpt == prev.wpt) else { return };
+        for thr in self.cfg.navigation.callouts_nm.clone() {
+            if crossed_down(prev.wpt_nm, cur.wpt_nm, thr) && self.allow(format!("nav{w}_{thr}"), cur.t) {
+                let dist = if thr <= 1.0 { "one mile".to_string() } else { format!("{} miles", number_words_any(thr)) };
+                out.push(Callout { text: format!("Waypoint {w}, {dist}"), urgent: false });
+            }
+        }
+    }
+
     /// "Passing ten thousand" when MSL altitude crosses a configured value in either direction.
     fn passing_calls(&mut self, prev: &Snap, cur: &Snap, out: &mut Vec<Callout>) {
         for thr in self.cfg.altitude.passing_ft.clone() {
@@ -297,6 +329,16 @@ impl Monitor {
 // ===========================================================================
 // Helpers
 // ===========================================================================
+
+/// Whole number as plain words where clean (10 -> "ten"), digits otherwise.
+fn number_words_any(x: f64) -> String {
+    const W: [&str; 21] = [
+        "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+        "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty",
+    ];
+    let n = x.round() as usize;
+    W.get(n).map_or_else(|| n.to_string(), |w| w.to_string())
+}
 
 /// Rounds `x` to the nearest multiple of `step` (for speaking "1,200" not "1187").
 fn round_to(x: f64, step: f64) -> u32 {
@@ -466,6 +508,16 @@ mod tests {
             pkt(0.75, 995.0, 3000.0, 150.0, -700.0, 0.0), // crosses again within cooldown: suppressed
         ]);
         assert_eq!(out.len(), 1, "{out:?}");
+    }
+
+    #[test]
+    fn waypoint_approach_calls_at_ten_and_one_mile() {
+        let p = |t: f64, wpt: u64, nm: f64| json!({"t": t, "nav": {"wpt": wpt, "dist_nm": nm}});
+        let out = run(&[p(0.0, 3, 10.4), p(0.25, 3, 9.9), p(0.5, 3, 5.0), p(0.75, 3, 1.02), p(1.0, 3, 0.98)]);
+        let texts: Vec<_> = out.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Waypoint 3, ten miles", "Waypoint 3, one mile"]);
+        // Sequencing to the next waypoint (a big jump in distance, new number) must not trigger anything.
+        assert!(run(&[p(0.0, 3, 0.4), p(0.25, 4, 8.0), p(0.5, 4, 7.9)]).is_empty());
     }
 
     #[test]

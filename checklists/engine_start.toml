@@ -6,6 +6,8 @@
 # `auto` rules compare live telemetry; all rules in the list must pass. Switch values come from
 # the module's own input bindings: engine control switch MOTOR=-0.33 STOP=0 RUN=0.5 START=1.0.
 # The nacelle valve value (AUTO=0) is INFERRED - verify with `cargo run -- watch`.
+# NG (engine.ng{n}) comes from the module's engine parameters; 65.5 is the starter cut-out speed (manual p.76).
+# UNVERIFIED until `cargo run -- dump` shows the parameter moving during a start.
 
 name = "Engine Start"
 variants = ["1", "2", "3", "4"]   # expands to "Engine Start 1".."Engine Start 4"; {n} is substituted
@@ -46,6 +48,7 @@ source = "manual p.76, p.79"
 [[items]]
 challenge = "Start completion"
 response = "NG through 65.5% starter cut-out within 70 seconds; start light out"
+auto = [{ key = "engine.ng{n}", op = ">=", value = 65.5 }]
 note = "Stagnated start aborts if NG is not at cut-out speed within 70 seconds."
 source = "manual p.76"
 

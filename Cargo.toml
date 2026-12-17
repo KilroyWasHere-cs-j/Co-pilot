@@ -20,3 +20,6 @@ tokio = { version = "1", features = ["full"] }
 toml = "0.8"
 # Raw Win32 bindings; we only need GetAsyncKeyState for the global push-to-talk key.
 windows-sys = { version = "0.59", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+
+[dev-dependencies]
+full_moon = "3.2.0"

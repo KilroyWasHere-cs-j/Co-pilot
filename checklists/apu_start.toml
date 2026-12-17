@@ -1,5 +1,6 @@
 # APU START. Draft built from manual p.71, p.83-84, p.96.
-# APU bleed is not auto-checked: its cockpit argument (355) may be a momentary push button,
+# APU RPM is auto-checked from the overhead APU RPM gauge (gauge.apu_ng, read via list_indication - UNVERIFIED
+# until `cargo run -- dump` confirms the gauge text). APU bleed is not auto-checked: its cockpit argument (355) may be a momentary push button,
 # so its value may not mirror the valve state. Calibrate with `cargo run -- watch` first.
 name = "APU Start"
 draft = true
@@ -31,6 +32,10 @@ source = "manual p.84"
 [[items]]
 challenge = "APU RPM"
 response = "Stabilized at 100 to 101 percent"
+auto = [
+  { key = "gauge.apu_ng", op = ">=", value = 99.0 },
+  { key = "gauge.apu_ng", op = "<=", value = 102.0 },
+]
 note = "The governor holds this RPM. Above 110 percent the fuel shutoff closes and the APU shuts down."
 source = "manual p.83"
 

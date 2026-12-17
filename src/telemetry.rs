@@ -9,9 +9,13 @@
 //! ```
 //!
 //! This module binds that UDP port and keeps the *latest* packet in shared memory.
-//! Older packets are discarded - we only ever care about "what is true right now".
+//! Older packets are discarded - we only ever care about "what is true right now". Packets are
+//! MERGED key-by-key into the stored state (not replaced), then derived values (nav, gauges, CNI
+//! screen) are recomputed - see derive.rs.
 
 use std::sync::{Arc, RwLock};
+
+use crate::module_map::ModuleMap;
 
 use anyhow::Result;
 use serde_json::Value;
@@ -26,20 +30,30 @@ use tokio::net::UdpSocket;
 pub type SharedState = Arc<RwLock<Value>>;
 
 /// Binds the UDP socket and starts a background task that updates the shared state.
-pub async fn spawn_listener(addr: &str) -> Result<SharedState> {
+pub async fn spawn_listener(addr: &str, map: Arc<ModuleMap>) -> Result<SharedState> {
     let sock = UdpSocket::bind(addr).await?;
     let state: SharedState = Arc::new(RwLock::new(Value::Null));
     let out = state.clone(); // the background task gets its own handle to the same data
 
     tokio::spawn(async move {
-        // Packets are small (< 1 KB); 8 KB is generous headroom.
-        let mut buf = vec![0u8; 8192];
+        // Packets can carry the CNI screen text and route (a few KB); allow the UDP maximum.
+        let mut buf = vec![0u8; 65535];
         loop {
             // A receive error (rare) just skips that packet.
             let Ok(n) = sock.recv(&mut buf).await else { continue };
             // A malformed packet is ignored rather than wiping the good previous state.
-            if let Ok(v) = serde_json::from_slice::<Value>(&buf[..n]) {
-                *out.write().unwrap() = v;
+            if let Ok(Value::Object(new)) = serde_json::from_slice::<Value>(&buf[..n]) {
+                let mut st = out.write().unwrap();
+                // MERGE, don't replace: the Lua attaches slow-changing data (`ind`, `route`) to only
+                // some packets, and we keep the last copy until a newer one arrives.
+                if !st.is_object() {
+                    *st = Value::Object(Default::default());
+                }
+                let obj = st.as_object_mut().unwrap();
+                for (k, v) in new {
+                    obj.insert(k, v);
+                }
+                crate::derive::apply(&mut st, &map);
             }
         }
     });
@@ -52,6 +66,7 @@ pub async fn spawn_listener(addr: &str) -> Result<SharedState> {
 /// reports, and put that number in the checklist's `auto` rule.
 pub async fn watch(state: SharedState) -> Result<()> {
     println!("Watching cockpit values from DCS on UDP 7777 (Ctrl+C to quit)...");
+    let _ = &state;
     let mut last = Value::Null;
     loop {
         // Poll the shared state 10x/second and diff against what we printed last.
@@ -72,5 +87,93 @@ pub async fn watch(state: SharedState) -> Result<()> {
             println!("initial: {cur}");
         }
         last = cur;
+    }
+}
+
+/// `cargo run -- dump`: once a second, prints the CNI-MU screen, gauge values and engine values the
+/// Lua is sending. Use it on a live sim to check that the parsing assumptions hold: is the
+/// screen text split into the blocks we expect, do the gauges show plausible numbers, do the
+/// engine parameters move when you start an engine?
+pub async fn dump(state: SharedState) -> Result<()> {
+    println!("Dumping CNI screen / gauges / engine values once a second (Ctrl+C to quit)...");
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let s = state.read().unwrap().clone();
+        if s.is_null() {
+            println!("(no telemetry yet)");
+            continue;
+        }
+        println!("--- t={} ---", s.get("t").map_or("?".into(), |t| t.to_string()));
+        for key in ["cni", "gauge", "engine", "nav"] {
+            match s.get(key) {
+                Some(v) if key == "cni" => {
+                    println!("cni text : {}", v["text"]);
+                    println!("cni blocks ({}): {}", v["blocks"].as_array().map_or(0, |b| b.len()), v["blocks"]);
+                }
+                Some(v) => println!("{key:8} : {v}"),
+                None => println!("{key:8} : (none)"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cni::CniLink;
+    use crate::module_map::ModuleMap;
+    use serde_json::json;
+
+    /// Everything between the (pretend) sim and the shared state, over real UDP sockets:
+    /// a packet shaped like the Lua's output goes in; derived nav / gauge / cni values come out,
+    /// and slow-changing data survives packets that don't repeat it (the merge behaviour).
+    #[tokio::test]
+    async fn udp_packets_are_merged_and_derived_values_appear() {
+        let map = Arc::new(ModuleMap {
+            indicators: vec!["CNI_MU/init_pilot.lua".into(), "Overhead/init_apu_ng.lua".into()],
+            ..Default::default()
+        });
+        let state = spawn_listener("127.0.0.1:47777", map).await.unwrap();
+        let tx = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let send = |v: Value| tx.send_to(v.to_string().as_bytes(), "127.0.0.1:47777").unwrap();
+
+        // Packet 1: position + route + slow indicator text (as the Lua sends every 0.5-2 s).
+        send(json!({
+            "t": 1.0, "heading_rad": 0.0, "pos_x": 0.0, "pos_z": 0.0, "gs_ms": 150.0,
+            "route": {"goto": 1, "pts": [[0.0, 18520.0]]},
+            "ind": {"0": "-----\nGUID\nLEGS\n-----\nGUID\n1/4", "1": "-----\nGUID\n 100"},
+        }));
+        // Packet 2: a fast packet WITHOUT route/ind. They must not disappear.
+        send(json!({"t": 1.25, "heading_rad": 0.0, "pos_x": 0.0, "pos_z": 9260.0, "gs_ms": 150.0}));
+
+        let mut got = Value::Null;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            got = state.read().unwrap().clone();
+            if got["t"] == 1.25 {
+                break;
+            }
+        }
+        assert_eq!(got["t"], 1.25, "second packet never arrived: {got}");
+        // 10 nm route, we've flown 5 nm east: 5 nm left, bearing 090, dead ahead? heading north so 90 right.
+        assert!((got["nav"]["dist_nm"].as_f64().unwrap() - 5.0).abs() < 0.01, "{got}");
+        assert_eq!(got["gauge"]["apu_ng"], 100.0);
+        assert_eq!(got["cni"]["text"], "LEGS | 1/4");
+    }
+
+    /// Key presses go out as the exact lines the Lua parses, with the real device/command ids.
+    #[test]
+    fn cni_presses_reach_a_listener_as_press_lines() {
+        let Ok(map) = ModuleMap::load() else { return };
+        let rx = std::net::UdpSocket::bind("127.0.0.1:47778").unwrap();
+        rx.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let link = CniLink::with_addr(Arc::new(map), "127.0.0.1:47778").unwrap();
+        link.press(&["LEGS".into(), "L1".into()]).unwrap();
+        let mut buf = [0u8; 256];
+        let n = rx.recv(&mut buf).unwrap();
+        let text = String::from_utf8_lossy(&buf[..n]).to_string();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].starts_with("press 25 30") && lines[1] == "press 25 3001", "{text}");
     }
 }

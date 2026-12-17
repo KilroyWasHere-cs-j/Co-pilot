@@ -32,9 +32,10 @@ Legend - **Needs:** what must exist first.
 
 ## 2. Medium
 
-- [ ] **Read the gauges.** Engine NG / MGT / NP, oil, fuel flow, the APU RPM and EGT, and the start timer, so Engine
-  Start and APU Start can verify light-off and completion themselves. **Needs:** cockpit gauge argument numbers
-  (the module's `Cockpit/Scripts/*/init_*.lua` files) or the indicator values.
+- [~] **Read the gauges.** *Built, unverified in a live sim.* Engine NG / NP / MGT / fuel flow / oil come from the
+  module's named engine parameters; APU RPM/EGT, fuel and hydraulic pressure from the overhead digital gauges.
+  Engine Start (NG) and APU Start (RPM) auto-verify from them. **Left:** confirm with `cargo run -- dump`, then add
+  rules for light-off (MGT) and the start timer.
 - [ ] **Flap callouts and a flap-aware landing check.** **Needs:** flap lever -> percent calibration.
 - [ ] **Better callouts.**
   - altitude-deviation call when off a selected altitude
@@ -63,8 +64,10 @@ Legend - **Needs:** what must exist first.
 - [ ] **Hands-free checklist flow.** The co-pilot performs the checklist items itself and reports, instead of
   only reading them out.
 - [ ] **Joystick / HOTAS push-to-talk.** Read a DirectInput button directly instead of needing it mapped to a key.
-- [ ] **Navigation help.** Read the active flight plan and give distance, ETA, fuel and bearing callouts.
-  **Needs:** a way to read the CNI-MU route out of DCS.
+- [~] **Navigation help.** *Built, unverified in a live sim.* Distance / bearing / ETE / ground speed to the active
+  waypoint of the MISSION route, 10 nm and 1 nm callouts, CNI-MU key presses and "CNI direct to ...".
+  **Left:** follow the CNI-MU's own flight plan (cockpit route edits are not seen), fuel-at-waypoint, and a
+  confirm step before EXEC.
 - [ ] **Status panel.** A small on-screen window (or kneeboard page) showing the current checklist, recent
   callouts and key state. Useful in VR, where the terminal isn't visible.
 - [ ] **Flight logging and debrief.** Record telemetry, callouts and questions; give a summary afterwards

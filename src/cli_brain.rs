@@ -35,7 +35,9 @@ const SYSTEM: &str = "You are the co-pilot (right seat) of a DCS World C-130J Su
 Your replies are spoken aloud by a text-to-speech voice: be brief and radio-style, one to three \
 short sentences, no markdown, no lists, no emoji. \
 Each message contains context blocks: <live_state> (JSON from the sim, SI units: metres, \
-metres/second, radians - convert to feet, knots and degrees when speaking), <checklist> (the \
+metres/second, radians - convert to feet, knots and degrees when speaking; `nav` is already in nautical \
+miles, knots and degrees, `gauge` holds overhead gauge readings in the cockpit's own units, `cni` is the \
+CNI-MU screen text), <checklist> (the \
 running checklist, if any) and <manual_excerpts> (pages from the C-130J manual, with page numbers). \
 Answer ONLY from this context and general aviation knowledge. Never invent numbers, limits or \
 checklist items: if the manual excerpts do not cover the question, say so plainly. \
@@ -83,7 +85,8 @@ impl CliBrain {
     /// Assembles the context blocks + recent history + the new question.
     fn build_prompt(&self, question: &str) -> String {
         let snap = self.state.read().unwrap().clone();
-        let state = if snap.is_null() { "No telemetry received from DCS yet.".to_string() } else { snap.to_string() };
+        // `brief` drops the bulky raw screen text and route list; the derived nav/gauge/cni values stay.
+        let state = if snap.is_null() { "No telemetry received from DCS yet.".to_string() } else { crate::derive::brief(&snap).to_string() };
         let checklist = self.checklists.lock().unwrap().status(&snap).llm;
 
         // Search with the question plus the previous one, so a follow-up like "and the next one?"

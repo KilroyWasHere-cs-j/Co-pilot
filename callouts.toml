@@ -30,3 +30,8 @@ alive_kt = 80
 # V1/Vr depend on weight and flap setting, so they are OFF until you set them for the flight:
 # v1_kt = 105
 # vr_kt = 110
+
+[navigation]
+# Called when the distance to the active waypoint falls through these values (nautical miles).
+# Uses the mission route (see docs/TECHNICAL.md section 12).
+callouts_nm = [10, 1]

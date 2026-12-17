@@ -61,7 +61,8 @@ This is what lets the co-pilot see your airspeed and cockpit switches.
    ```lua
    dofile(lfs.writedir().."Scripts\\copilot_export.lua")
    ```
-3. Restart DCS.
+3. Restart DCS. Re-copy the file whenever it changes: it now also reads gauges and the CNI-MU screen, and
+   accepts CNI key presses from the co-pilot on UDP port 7778.
 
 Nothing else in your Export.lua is changed, so other export scripts keep working. If the co-pilot
 program isn't running, DCS just ignores it.
@@ -197,6 +198,25 @@ manual itself contains no checklists, so treat them as study aids, not official 
 
 ---
 
+### Navigation and the CNI-MU
+
+**Navigation questions** (instant, no AI; they use the active waypoint of the route from the mission editor)
+- "How far to the next waypoint?", "What heading to the next waypoint?", "What's my ETA to the waypoint?"
+- "What's my ground speed?", "Which waypoint is next?"
+- You also get a callout at 10 miles and 1 mile to the active waypoint (`[navigation]` in `callouts.toml`).
+
+**Working the CNI-MU** (every command starts with the word "CNI", so normal speech never presses keys)
+- "CNI legs", "CNI direct", "CNI index", "CNI next page", "CNI previous", "CNI clear", "CNI delete"
+- "CNI left 3", "CNI right 1" (the line-select keys beside the screen)
+- "CNI type K S E A" (letters and digits)
+- "CNI direct to K S E A": presses DIR, types the identifier and selects the DIRECT TO line.
+- **It never presses EXEC on its own.** Check the screen, then say "CNI execute".
+- The AI brain cannot press anything; only these exact phrases do. If you ask it what is on the CNI, it reads the
+  screen text.
+
+**Gauges.** Engine NG/NP/MGT, APU RPM and similar are read from the cockpit, so the Engine Start and APU Start
+checklists can verify those items themselves.
+
 ## 6. Known limits
 
 - **Not yet flown in DCS.** The data bridge and voice path have been built and unit-tested, but not
@@ -204,7 +224,12 @@ manual itself contains no checklists, so treat them as study aids, not official 
 - **Calibrate with `watch`.** The nacelle-valve values and the flap lever mapping are *inferred*.
   Run `cargo run -- watch`, flip those switches in the cockpit, and compare the printed values with
   the ones in `checklists/*.toml`.
-- **Gauges aren't read yet** (engine NG/MGT, start timer), so those checklist items are spoken confirmations.
+- **Gauges, CNI reading/keys and navigation are unverified in DCS.** They are built from the module's own scripts
+  and tested against stand-in sockets, but not flown. After installing the updated Lua, run `cargo run -- dump` in
+  the cockpit: it prints the CNI screen text, gauge and engine values. If the values look wrong, that output is
+  what's needed to fix the parsing.
+- **Navigation follows the mission route**, not a flight plan edited in the CNI-MU.
+- **Only some checklist items verify themselves** (engine start completion, APU RPM); the rest are spoken confirmations.
 - **Callouts are only as good as the data.** They need `alt_agl_m` (radar altitude) and the gear lever value from the
   Lua exporter; if DCS doesn't supply them the related callouts simply never fire. Re-install the updated
   `copilot_export.lua` (it gained `alt_agl_m`).

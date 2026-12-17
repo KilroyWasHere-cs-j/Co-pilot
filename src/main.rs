@@ -6,6 +6,8 @@
 //! * `cargo run -- voice` - voice mode: hold the push-to-talk key and speak.
 //! * `cargo run -- watch` - diagnostic: print cockpit switch values as they change
 //!                          (no API key needed; used to calibrate checklists).
+//! * `cargo run -- dump`  - diagnostic: print the CNI-MU screen text, gauge and engine values the
+//!                          Lua is sending (use it to verify the formats on a live sim).
 //!
 //! Module map (details in docs/TECHNICAL.md):
 //!
@@ -18,13 +20,21 @@
 //! * `intents`     - instant, free recognition of checklist commands.
 //! * `callouts`    - proactive rule-based callouts (altitude, gear, approach, takeoff).
 //! * `voice`       - push-to-talk, speech-to-text, text-to-speech.
+//! * `module_map`  - reads the module's own Lua to find device/command/indicator ids.
+//! * `cni`         - presses CNI-MU keys (via the Lua) and parses its screen text.
+//! * `nav`         - distance/bearing/ETE to the active waypoint, and spoken answers.
+//! * `derive`      - turns raw telemetry into `nav`, `gauge` and `cni` values.
 
 mod assistant;
 mod callouts;
 mod checklist;
 mod cli_brain;
+mod cni;
+mod derive;
 mod intents;
 mod knowledge;
+mod module_map;
+mod nav;
 mod query_model;
 mod telemetry;
 mod voice;
@@ -40,13 +50,45 @@ async fn main() -> Result<()> {
     // Which mode? First command-line argument, if any.
     let mode = std::env::args().nth(1);
 
+    // Learn the module's device/command/indicator numbers from its own Lua files. If DCS isn't
+    // installed where we expect (override with COPILOT_DCS_DIR) everything else still works;
+    // only CNI control and the indicator-based gauges are unavailable.
+    let map = match module_map::ModuleMap::load() {
+        Ok(m) => Arc::new(m),
+        Err(e) => {
+            eprintln!("warning: {e:#}\n         CNI control and overhead gauge reading are disabled.");
+            Arc::new(module_map::ModuleMap::default())
+        }
+    };
+
     // Start listening for DCS telemetry on the loopback interface. This returns
-    // immediately; a background task keeps `state` updated with the newest packet.
-    let state = telemetry::spawn_listener("127.0.0.1:7777").await?;
+    // immediately; a background task keeps `state` updated (and derives nav/gauge/cni values).
+    let state = telemetry::spawn_listener("127.0.0.1:7777", map.clone()).await?;
+
+    // Key presses to the sim (CNI-MU). Only if the map has the CNI device.
+    let cni_link = if map.device("P_CNI").is_some() {
+        cni::CniLink::new(map.clone()).ok().map(Arc::new)
+    } else {
+        None
+    };
+    // Tell the Lua which indicators to read back (CNI screen + overhead gauges). UDP can be lost and DCS
+    // may start after us, so repeat it every few seconds; it is cheap and idempotent.
+    if let Some(link) = cni_link.clone() {
+        let ids = derive::watch_ids(&map);
+        tokio::spawn(async move {
+            loop {
+                let _ = link.watch(&ids);
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+        });
+    }
 
     // `watch` is a pure diagnostic: it needs neither the manual nor an API key.
     if mode.as_deref() == Some("watch") {
         return telemetry::watch(state).await;
+    }
+    if mode.as_deref() == Some("dump") {
+        return telemetry::dump(state).await;
     }
 
     // Load everything the assistant needs.
@@ -67,7 +109,7 @@ async fn main() -> Result<()> {
         )),
         _ => assistant::Brain::Cli(cli_brain::CliBrain::new(state.clone(), manual, runner.clone())),
     };
-    let mut convo = assistant::Assistant::new(brain, runner, state);
+    let mut convo = assistant::Assistant::new(brain, runner, state, cni_link);
 
     // Proactive callouts run in the background in both modes. The monitor sends them down a
     // channel; voice mode speaks them, text mode prints them. `COPILOT_CALLOUTS=off` disables.

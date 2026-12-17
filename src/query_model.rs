@@ -122,7 +122,7 @@ impl Conversation {
         match name {
             // ---- live data ----
             "get_flight_state" => {
-                if snap.is_null() { "No telemetry received from DCS yet.".into() } else { snap.to_string() }
+                if snap.is_null() { "No telemetry received from DCS yet.".into() } else { crate::derive::brief(&snap).to_string() }
             }
             // ---- manual ----
             "search_manual" => {

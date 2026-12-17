@@ -348,3 +348,54 @@ against `claude --help` (v2.1.347) only. Expect to adjust on first real use (e.g
 - `Manual::load` now tolerates non-UTF-8 bytes (the earlier `read_to_string` would have failed at startup on
   `pdftotext` output); docs now use `pdftotext -enc UTF-8`.
 - Manual search ignores common stopwords so spoken questions ("what does the ... do") don't match every page.
+
+## 12. Gauges, navigation and CNI-MU control
+
+**Status: built from the module's own Lua and tested against stand-in UDP sockets and the real installed files.
+Not run against a live DCS session.** Use `cargo run -- dump` to verify.
+
+### Data flow
+```text
+DCS Lua exporter --UDP 7777--> telemetry.rs --merge--> SharedState --derive::apply--> adds nav / gauge / cni
+        ^                                                                  (read by callouts, intents, brains)
+        +------UDP 7778-- cni.rs  ("press <dev> <cmd>", "ind <ids>") <-- assistant (explicit commands only)
+```
+* Packets are **merged** key by key: the Lua attaches slow data (`ind` every 0.5 s, `route` every 2 s) to only some
+  packets, so the previous copy must survive (tested in `telemetry::tests`).
+* Engine values (`engine.ng1` .. `engine.mgt4`, plus np, ff, hp, oil) are read in the Lua with
+  `get_param_handle("eng_N_ng")` etc. Those are the names the module's own ENGINE STATUS HDD page uses
+  (`Cockpit/Scripts/HDD/pages/eng_status.lua`), which colours NP by comparing the raw value with 70/99/102/106, so
+  they are plain percentages.
+* Overhead digital gauges (APU RPM/EGT, fuel, hydraulic, ...) are read as text with `list_indication(id)`;
+  `derive.rs` takes the first number and stores `gauge.<name>` (name from `Overhead/init_<name>.lua`).
+  The HDD pages are drawn graphically, so they can't be read that way.
+
+### `module_map.rs`
+Device, command and indicator numbers are not hard-coded; they are parsed from the module's `devices.lua`,
+`command_defs.lua` and `device_init.lua` (device = position of its `counter()`; command = section base 3000 +
+position, `increment_section` adds 1000; indicator = order of `indicators[#indicators + 1]`). Cross-checked by hand
+against the files: `P_CNI` = device 25, `LEGS` = 3019, `KBD_K` = 3052, CNI screen = indicator 77. A test checks the
+parsed indicator count equals the file's. Path: `COPILOT_DCS_DIR` or the default install folder. If the module
+can't be read the program still starts, with CNI control and indicator gauges disabled.
+
+### `nav.rs`
+`pos_x` (north) / `pos_z` (east) in metres, heading, ground speed and the mission route (`LoGetRoute`) give distance,
+bearing, relative bearing, ETE and remaining route length to the active waypoint. It does not know about waypoints
+entered in the CNI-MU. Callouts at the distances in `callouts.toml [navigation]`.
+
+### `cni.rs` and the Lua command channel
+* CNI keys are momentary buttons: press (1), hold 80 ms, release (0), 80 ms gap, queued in the Lua and paced by sim
+  time via `GetDevice(dev):performClickableAction(cmd, value)` (with a fallback call form).
+* Presses come **only** from rule-matched pilot phrases beginning "CNI" (`intents::parse_cni`). The AI brains can't
+  press anything. EXEC is always its own explicit command.
+* "CNI direct to X": DIR, wait 0.7 s, read the screen, find the line labelled DIRECT TO (`lsk_for`, which refuses
+  unless the screen splits into exactly 29 blocks), type X, press that line key, and tell the pilot to say
+  "CNI execute".
+* `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
+
+### Unverified: check first in a live sim
+1. `list_indication` output format (block layout; first-number extraction for gauges).
+2. `performClickableAction` working from the export environment, and the key pacing.
+3. `LoGetRoute` field names (the Lua accepts a few shapes).
+4. Engine parameter names and scale (watch `dump` while starting an engine).
+5. The DIRECT TO page layout assumed by `lsk_for`.

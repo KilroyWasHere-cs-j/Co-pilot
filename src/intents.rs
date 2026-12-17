@@ -13,6 +13,7 @@
 //! (nearly) the whole utterance, so "check the gear status please" still reaches the AI.
 
 use crate::checklist::Runner;
+use crate::nav::Question;
 
 /// What the pilot asked for.
 #[derive(Debug, PartialEq)]
@@ -31,6 +32,12 @@ pub enum Intent {
     Abort,
     /// List the available checklists.
     List,
+    /// A navigation question, answered from the route and position.
+    Nav(Question),
+    /// Press these CNI-MU keys, in order (names as understood by `cni::command_name`).
+    Cni(Vec<String>),
+    /// "CNI direct to <ident>": DIR key, type the identifier, then select the DIRECT TO line.
+    CniDirect(String),
 }
 
 /// Lowercase, strip punctuation, turn number words into digits ("three" -> "3").
@@ -64,6 +71,12 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
     let has = |s: &str| w.iter().any(|x| x == s);
     let joined = w.join(" ");
 
+    // ---- CNI-MU operation: only when the pilot says "CNI" ----------------------
+    // Requiring the word keeps ordinary speech from ever pressing keys.
+    if has("cni") || has("cnimu") {
+        return parse_cni(&w);
+    }
+
     // ---- Commands that only make sense while a checklist is running ----------
     if runner.is_active() {
         if joined.contains("abort") || joined.contains("cancel checklist") || joined.contains("stop checklist") || joined.contains("end checklist") {
@@ -90,6 +103,11 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
         }
     }
 
+    // ---- Navigation questions (instant, from route + position) --------------
+    if let Some(q) = parse_nav(&w) {
+        return Some(Intent::Nav(q));
+    }
+
     // ---- "What checklists do you have?" -------------------------------------
     if (has("checklists") || (has("checklist") && has("list"))) && (has("what") || has("list") || has("which") || has("available") || has("have")) {
         return Some(Intent::List);
@@ -102,6 +120,57 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
         return match_checklist(&w, &runner.names());
     }
     None
+}
+
+/// Recognizes navigation questions: "how far to the next waypoint", "what's my ETA", "what heading to the
+/// waypoint", "ground speed", "which waypoint is next", "how far is the route".
+fn parse_nav(w: &[String]) -> Option<Question> {
+    let has = |s: &str| w.iter().any(|x| x == s);
+    let any = |l: &[&str]| l.iter().any(|s| has(s));
+    let wpt = any(&["waypoint", "waypoints", "wpt", "destination", "next", "route"]);
+    if any(&["groundspeed"]) || (has("ground") && has("speed")) {
+        return Some(Question::GroundSpeed);
+    }
+    if (has("eta") || has("ete") || (has("time") && has("to")) || (has("how") && has("long"))) && wpt {
+        return Some(Question::Eta);
+    }
+    if (has("heading") || has("bearing") || has("course")) && wpt {
+        return Some(Question::Bearing);
+    }
+    if (has("how") && has("far") || has("distance")) && wpt {
+        return Some(if has("route") && !has("waypoint") { Question::Route } else { Question::Distance });
+    }
+    if (has("which") || has("what")) && (has("waypoint") || has("wpt")) && (has("next") || has("active") || has("current")) {
+        return Some(Question::NextWaypoint);
+    }
+    None
+}
+
+/// Parses "CNI ..." commands. Examples: "CNI legs", "CNI next page", "CNI left 3", "CNI type K S E A",
+/// "CNI direct to K S E A".
+fn parse_cni(w: &[String]) -> Option<Intent> {
+    // Everything after the word "cni".
+    let pos = w.iter().position(|x| x == "cni" || x == "cnimu")?;
+    let rest: Vec<&str> = w[pos + 1..].iter().map(String::as_str).filter(|x| !matches!(*x, "the" | "key" | "button" | "page" | "please")).collect();
+    let key = |k: &str| Some(Intent::Cni(vec![k.to_string()]));
+
+    match rest.as_slice() {
+        ["legs"] => key("LEGS"),
+        ["direct"] | ["dir"] | ["direct", "intercept"] => key("DIR"),
+        ["next"] => key("NEXT"),
+        ["previous"] | ["prev"] | ["back"] => key("PREV"),
+        ["clear"] | ["clr"] => key("CLR"),
+        ["delete"] | ["del"] => key("DEL"),
+        ["execute"] | ["exec"] => key("EXEC"),
+        ["index"] => key("INDEX"),
+        ["mission"] | ["msn"] => key("MSN"),
+        ["left", n] | ["l", n] if matches!(*n, "1" | "2" | "3" | "4" | "5" | "6") => key(&format!("L{n}")),
+        ["right", n] | ["r", n] if matches!(*n, "1" | "2" | "3" | "4" | "5" | "6") => key(&format!("R{n}")),
+        [one] if one.len() == 2 && matches!(one.as_bytes()[0], b'l' | b'r') && matches!(one.as_bytes()[1], b'1'..=b'6') => key(&one.to_uppercase()),
+        ["type", text @ ..] if !text.is_empty() => Some(Intent::Cni(crate::cni::text_to_keys(&text.concat()).ok()?)),
+        ["direct", "to", ident @ ..] | ["dir", "to", ident @ ..] if !ident.is_empty() => Some(Intent::CniDirect(ident.concat().to_uppercase())),
+        _ => None,
+    }
 }
 
 /// Finds which checklist the utterance refers to.
@@ -204,6 +273,32 @@ mod tests {
     fn longer_sentences_fall_through_to_the_ai() {
         assert_eq!(parse("check the gear status please", &active()), None);
         assert_eq!(parse("what does that switch do", &active()), None);
+    }
+
+    #[test]
+    fn nav_questions_are_recognized() {
+        let r = idle();
+        assert_eq!(parse("how far to the next waypoint", &r), Some(Intent::Nav(Question::Distance)));
+        assert_eq!(parse("what is the distance to the waypoint", &r), Some(Intent::Nav(Question::Distance)));
+        assert_eq!(parse("what's my ETA to the next waypoint", &r), Some(Intent::Nav(Question::Eta)));
+        assert_eq!(parse("what heading to the next waypoint", &r), Some(Intent::Nav(Question::Bearing)));
+        assert_eq!(parse("what is my ground speed", &r), Some(Intent::Nav(Question::GroundSpeed)));
+        assert_eq!(parse("which waypoint is next", &r), Some(Intent::Nav(Question::NextWaypoint)));
+        // Not navigation: ordinary questions pass through to the AI.
+        assert_eq!(parse("how far can the aircraft fly on one tank", &r), None);
+    }
+
+    #[test]
+    fn cni_commands_need_the_word_cni() {
+        let r = idle();
+        assert_eq!(parse("legs", &r), None);
+        assert_eq!(parse("CNI legs page", &r), Some(Intent::Cni(vec!["LEGS".into()])));
+        assert_eq!(parse("CNI left three", &r), Some(Intent::Cni(vec!["L3".into()])));
+        assert_eq!(parse("cni right 1", &r), Some(Intent::Cni(vec!["R1".into()])));
+        assert_eq!(parse("CNI next page", &r), Some(Intent::Cni(vec!["NEXT".into()])));
+        assert_eq!(parse("CNI type K S E A", &r), Some(Intent::Cni(vec!["K".into(), "S".into(), "E".into(), "A".into()])));
+        assert_eq!(parse("CNI direct to K S E A", &r), Some(Intent::CniDirect("KSEA".into())));
+        assert_eq!(parse("CNI do a barrel roll", &r), None);
     }
 
     #[test]
