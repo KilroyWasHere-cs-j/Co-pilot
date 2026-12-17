@@ -151,6 +151,21 @@ fn eval_auto(rules: &[Auto], state: &Value) -> Option<(bool, String)> {
 // The runner
 // ===========================================================================
 
+/// What a runner operation produces: the same event described twice.
+///
+/// * `llm`    - verbose, instruction-laden text for an AI to read as a tool result
+///              ("TELEMETRY DISAGREES... Warn the pilot.").
+/// * `spoken` - short, natural text to read aloud directly, with no AI involved.
+///
+/// Having both lets checklist commands ("check", "skip", "run the engine start
+/// checklist") be answered instantly and for free, while still supporting the
+/// tool-calling API backend.
+#[derive(Debug, Clone, Default)]
+pub struct Reply {
+    pub llm: String,
+    pub spoken: String,
+}
+
 /// Progress through the checklist that is currently running.
 struct Active {
     /// Index into `Runner::lists`.
@@ -172,6 +187,29 @@ impl Runner {
         Self { lists, active: None }
     }
 
+    /// Is a checklist currently running? (Used to decide whether "check"/"skip" mean anything.)
+    pub fn is_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    /// Lowercased words of the current item's challenge and expected response (empty if none
+    /// running). Lets the instant-command path accept natural answers like "gear down".
+    pub fn current_words(&self) -> Vec<String> {
+        let Some(a) = &self.active else { return vec![] };
+        let it = &self.lists[a.list].items[a.next];
+        format!("{} {}", it.challenge, it.response)
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Names of all loaded checklists, e.g. ["Before Landing", "Engine Start 1", ...].
+    pub fn names(&self) -> Vec<String> {
+        self.lists.iter().map(|c| c.name.clone()).collect()
+    }
+
     /// One line per available checklist (for the "what checklists do you have?" question).
     pub fn list(&self) -> String {
         self.lists
@@ -183,7 +221,7 @@ impl Runner {
 
     /// Starts a checklist, replacing any run already in progress.
     /// `name` is matched case-insensitively: exact match first, then "contains".
-    pub fn start(&mut self, name: &str, state: &Value) -> Result<String> {
+    pub fn start(&mut self, name: &str, state: &Value) -> Result<Reply> {
         let want = name.to_lowercase();
         let idx = self
             .lists
@@ -194,17 +232,23 @@ impl Runner {
 
         self.active = Some(Active { list: idx, next: 0, log: vec![] });
 
-        let mut s = format!("Started {}.", self.lists[idx].name);
-        if self.lists[idx].draft {
-            s.push_str(" Note: this checklist is a DRAFT derived from the manual, not an official procedure; mention that once.");
+        let c = &self.lists[idx];
+        let mut llm = format!("Started {}.", c.name);
+        let mut spoken = format!("{}.", c.name);
+        if c.draft {
+            llm.push_str(" Note: this checklist is a DRAFT derived from the manual, not an official procedure; mention that once.");
+            spoken.push_str(" Draft checklist, not official.");
         }
-        s.push('\n');
-        s.push_str(&self.advance(state)); // skips leading auto-verified items, describes the first real stop
-        Ok(s)
+        llm.push('\n');
+        let step = self.advance(state); // skips leading auto-verified items, describes the first real stop
+        llm.push_str(&step.llm);
+        spoken.push(' ');
+        spoken.push_str(&step.spoken);
+        Ok(Reply { llm, spoken })
     }
 
     /// Marks the current item done (or skipped) and moves to the next one.
-    pub fn complete(&mut self, skipped: bool, state: &Value) -> Result<String> {
+    pub fn complete(&mut self, skipped: bool, state: &Value) -> Result<Reply> {
         let a = self.active.as_mut().context("no active checklist")?;
         let item = &self.lists[a.list].items[a.next];
         a.log.push(format!("{} {}", if skipped { "SKIPPED" } else { "done" }, item.challenge));
@@ -213,34 +257,41 @@ impl Runner {
     }
 
     /// Cancels the running checklist.
-    pub fn abort(&mut self) -> String {
+    pub fn abort(&mut self) -> Reply {
         match self.active.take() {
-            Some(a) => format!("Aborted {} at item {}.", self.lists[a.list].name, a.next + 1),
-            None => "No active checklist.".into(),
+            Some(a) => {
+                let name = &self.lists[a.list].name;
+                Reply { llm: format!("Aborted {name} at item {}.", a.next + 1), spoken: format!("{name} aborted.") }
+            }
+            None => Reply { llm: "No active checklist.".into(), spoken: "No checklist is running.".into() },
         }
     }
 
-    /// Progress report: how far along, what's been done, what's current.
-    pub fn status(&mut self, state: &Value) -> String {
+    /// Progress report / "say again": how far along, what's been done, what's current.
+    pub fn status(&mut self, state: &Value) -> Reply {
         match &self.active {
-            None => "No active checklist.".into(),
+            None => Reply { llm: "No active checklist.".into(), spoken: "No checklist is running.".into() },
             Some(a) => {
                 let c = &self.lists[a.list];
-                format!(
+                let llm = format!(
                     "{}: {}/{} items. Log: [{}]\nCurrent: {}",
                     c.name,
                     a.next,
                     c.items.len(),
                     a.log.join("; "),
                     self.describe_current(state)
-                )
+                );
+                // When repeating, also say what the right answer is.
+                let it = &c.items[a.next];
+                let spoken = format!("{}. {}. Expected: {}.", c.name, it.challenge, it.response);
+                Reply { llm, spoken }
             }
         }
     }
 
-    /// Text describing the item we're waiting on. Appends a TELEMETRY DISAGREES
-    /// warning when the item's auto rules currently fail. Requires an active checklist
-    /// with `next` in range (callers guarantee this).
+    /// Text describing the item we're waiting on, in AI-facing form. Appends a
+    /// TELEMETRY DISAGREES warning when the item's auto rules currently fail. Requires an
+    /// active checklist with `next` in range (callers guarantee this).
     fn describe_current(&self, state: &Value) -> String {
         let a = self.active.as_ref().unwrap();
         let c = &self.lists[a.list];
@@ -266,10 +317,21 @@ impl Runner {
         s
     }
 
+    /// The same item in natural spoken form: just the challenge, plus a plain-language
+    /// warning if the cockpit contradicts it.
+    fn spoken_current(&self, state: &Value) -> String {
+        let a = self.active.as_ref().unwrap();
+        let it = &self.lists[a.list].items[a.next];
+        match eval_auto(&it.auto, state) {
+            Some((false, _)) => format!("{}. Cockpit shows otherwise; expected {}.", it.challenge, it.response),
+            _ => format!("{}.", it.challenge),
+        }
+    }
+
     /// Moves forward over every item telemetry already confirms, stopping at the first
     /// item that needs the pilot (verbal, or auto-but-failing). If it runs off the end,
-    /// the checklist is complete and `active` is cleared. Returns the text for Claude.
-    fn advance(&mut self, state: &Value) -> String {
+    /// the checklist is complete and `active` is cleared. Returns both renderings.
+    fn advance(&mut self, state: &Value) -> Reply {
         let mut verified = Vec::new(); // challenges ticked off automatically during this call
 
         loop {
@@ -281,8 +343,13 @@ impl Runner {
                 let name = c.name.clone();
                 let mut log = std::mem::take(&mut a.log);
                 log.extend(verified.iter().map(|v: &String| format!("auto-verified {v}")));
+                let skipped = log.iter().filter(|l| l.starts_with("SKIPPED")).count();
                 self.active = None;
-                return format!("{name} COMPLETE. Log: [{}]", log.join("; "));
+                let mut spoken = format!("{name} complete.");
+                if skipped > 0 {
+                    spoken.push_str(&format!(" {skipped} item{} skipped.", if skipped == 1 { "" } else { "s" }));
+                }
+                return Reply { llm: format!("{name} COMPLETE. Log: [{}]", log.join("; ")), spoken };
             }
 
             let it = &c.items[a.next];
@@ -298,12 +365,14 @@ impl Runner {
             }
         }
 
-        let mut s = String::new();
+        let (mut llm, mut spoken) = (String::new(), String::new());
         if !verified.is_empty() {
-            s.push_str(&format!("Telemetry auto-verified: {}.\n", verified.join(", ")));
+            llm.push_str(&format!("Telemetry auto-verified: {}.\n", verified.join(", ")));
+            spoken.push_str(&format!("{} confirmed. ", verified.join(", ")));
         }
-        s.push_str(&self.describe_current(state));
-        s
+        llm.push_str(&self.describe_current(state));
+        spoken.push_str(&self.spoken_current(state));
+        Reply { llm, spoken }
     }
 }
 
@@ -332,11 +401,12 @@ mod tests {
         let s = r
             .start("before landing", &json!({"cockpit": {"gear_lever": 0.0, "landing_left": 1.0, "landing_right": 1.0}}))
             .unwrap();
-        assert!(s.contains("auto-verified: Landing gear"), "{s}");
-        assert!(s.contains("Flaps"));
+        assert!(s.llm.contains("auto-verified: Landing gear"), "{s:?}");
+        assert!(s.llm.contains("Flaps"));
+        assert!(s.spoken.contains("Landing gear confirmed") && s.spoken.contains("Flaps."), "{s:?}");
         r.complete(false, &json!({})).unwrap(); // flaps (verbal)
         let end = r.complete(false, &json!({})).unwrap(); // landing lights (no telemetry now -> verbal)
-        assert!(end.contains("COMPLETE"), "{end}");
+        assert!(end.llm.contains("COMPLETE") && end.spoken.contains("complete"), "{end:?}");
     }
 
     /// Gear lever UP (1.0) when the checklist needs DOWN: must warn, not tick off.
@@ -344,7 +414,8 @@ mod tests {
     fn telemetry_disagreement_is_flagged() {
         let mut r = runner();
         let s = r.start("landing", &json!({"cockpit": {"gear_lever": 1.0}})).unwrap();
-        assert!(s.contains("TELEMETRY DISAGREES"), "{s}");
+        assert!(s.llm.contains("TELEMETRY DISAGREES"), "{s:?}");
+        assert!(s.spoken.contains("Cockpit shows otherwise"), "{s:?}");
     }
 
     /// "Engine Start 3" must look at engine 3's switches, not engine 1's.
@@ -359,7 +430,7 @@ mod tests {
         }
         // Last item (switch in RUN = 0.5) auto-verifies, finishing the checklist.
         let end = r.complete(false, &json!({"cockpit": {"eng3": 0.5}})).unwrap();
-        assert!(end.contains("COMPLETE") && end.contains("auto-verified Engine 3 control switch"), "{end}");
+        assert!(end.llm.contains("COMPLETE") && end.llm.contains("auto-verified Engine 3 control switch"), "{end:?}");
     }
 
     /// No telemetry at all: auto items must degrade to verbal, with no false alarm.
@@ -367,6 +438,20 @@ mod tests {
     fn missing_key_falls_back_to_verbal() {
         let mut r = runner();
         let s = r.start("landing", &Value::Null).unwrap();
-        assert!(s.contains("Landing gear") && !s.contains("DISAGREES"), "{s}");
+        assert!(s.llm.contains("Landing gear") && !s.llm.contains("DISAGREES"), "{s:?}");
+        assert!(!s.spoken.contains("otherwise"));
+    }
+
+    #[test]
+    fn skipped_items_are_reported_and_status_repeats_with_expected_answer() {
+        let mut r = runner();
+        r.start("before landing", &Value::Null).unwrap();
+        assert!(r.is_active());
+        assert!(r.status(&Value::Null).spoken.contains("Expected: DOWN"));
+        r.complete(true, &Value::Null).unwrap(); // skip gear
+        r.complete(false, &Value::Null).unwrap();
+        let end = r.complete(false, &Value::Null).unwrap();
+        assert!(end.spoken.contains("1 item skipped"), "{end:?}");
+        assert!(!r.is_active());
     }
 }

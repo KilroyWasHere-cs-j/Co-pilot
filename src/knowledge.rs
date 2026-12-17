@@ -21,7 +21,9 @@ pub struct Manual {
 impl Manual {
     /// Loads the text file produced by `pdftotext`.
     pub fn load(path: &str) -> Result<Self> {
-        let text = std::fs::read_to_string(path)?;
+        // Read as bytes and repair any invalid UTF-8 (older pdftotext runs wrote Windows-1252
+        // characters such as degree signs) instead of refusing to start.
+        let text = String::from_utf8_lossy(&std::fs::read(path)?).into_owned();
         Ok(Self { pages: text.split('\x0c').map(str::to_owned).collect() })
     }
 
@@ -36,7 +38,7 @@ impl Manual {
     /// sqrt keeps very long pages from winning just by being long.
     pub fn search(&self, query: &str, k: usize) -> Vec<String> {
         // Query words of 3+ letters only; this drops noise like "to", "of", "is".
-        let terms: HashSet<String> = tokenize(query).into_iter().filter(|t| t.len() > 2).collect();
+        let terms: HashSet<String> = tokenize(query).into_iter().filter(|t| t.len() > 2 && !STOPWORDS.contains(&t.as_str())).collect();
 
         let mut scored: Vec<(f32, usize)> = self
             .pages
@@ -61,6 +63,14 @@ impl Manual {
             .collect()
     }
 }
+
+/// Everyday words that appear on nearly every page and would drown out the real search
+/// terms in a spoken question like "what does the nacelle valve do".
+const STOPWORDS: &[&str] = &[
+    "the", "and", "what", "does", "how", "who", "why", "when", "where", "which", "with", "for", "from", "this",
+    "that", "are", "was", "can", "you", "your", "tell", "about", "please", "has", "have", "any", "all", "its",
+    "do", "not", "use", "used", "work", "works", "mean", "means", "explain",
+];
 
 /// Lowercases and splits on anything that isn't a letter/digit.
 /// "Nacelle Shutoff-Valve (AUTO)" -> ["nacelle", "shutoff", "valve", "auto"].

@@ -12,19 +12,25 @@
 //! * `telemetry`   - receives live flight/cockpit data from DCS over UDP.
 //! * `knowledge`   - keyword search over the C-130J manual text.
 //! * `checklist`   - loads checklists from `checklists/*.toml` and tracks progress.
-//! * `query_model` - talks to the Claude API and executes the tools Claude calls.
+//! * `assistant`   - front door: instant command path (`intents`), else the AI brain.
+//! * `cli_brain`   - AI backend using the Claude Code CLI (your Claude plan). Default.
+//! * `query_model` - AI backend using the Claude API with tool calling (separate billing).
+//! * `intents`     - instant, free recognition of checklist commands.
 //! * `callouts`    - proactive rule-based callouts (altitude, gear, approach, takeoff).
 //! * `voice`       - push-to-talk, speech-to-text, text-to-speech.
 
+mod assistant;
 mod callouts;
 mod checklist;
+mod cli_brain;
+mod intents;
 mod knowledge;
 mod query_model;
 mod telemetry;
 mod voice;
 
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -46,10 +52,22 @@ async fn main() -> Result<()> {
     // Load everything the assistant needs.
     // The manual text is produced from the PDF with `pdftotext` (see docs/USER_GUIDE.md).
     let manual = Arc::new(knowledge::Manual::load("data/c130j_manual.txt")?);
-    let client = query_model::Client::from_env()?; // reads ANTHROPIC_API_KEY
-    let runner = checklist::Runner::new(checklist::load_dir("checklists")?);
+    // Checklist progress is shared: the instant command path and the AI backend both use it.
+    let runner = Arc::new(Mutex::new(checklist::Runner::new(checklist::load_dir("checklists")?)));
     let convo_state = state.clone(); // second handle for the callout monitor
-    let mut convo = query_model::Conversation::new(client, state, manual, runner);
+
+    // Pick the AI backend. Default `cli` uses your Claude plan via the `claude` command;
+    // `COPILOT_BRAIN=api` uses the Claude API (needs ANTHROPIC_API_KEY, billed separately).
+    let brain = match std::env::var("COPILOT_BRAIN").as_deref() {
+        Ok("api") => assistant::Brain::Api(query_model::Conversation::new(
+            query_model::Client::from_env()?,
+            state.clone(),
+            manual,
+            runner.clone(),
+        )),
+        _ => assistant::Brain::Cli(cli_brain::CliBrain::new(state.clone(), manual, runner.clone())),
+    };
+    let mut convo = assistant::Assistant::new(brain, runner, state);
 
     // Proactive callouts run in the background in both modes. The monitor sends them down a
     // channel; voice mode speaks them, text mode prints them. `COPILOT_CALLOUTS=off` disables.

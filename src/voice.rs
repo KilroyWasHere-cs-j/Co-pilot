@@ -27,7 +27,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::callouts::Callout;
-use crate::query_model::Conversation;
+use crate::assistant::Assistant;
 
 // ---------------------------------------------------------------------------
 // Configuration. Paths are relative to the working directory (the repo root,
@@ -320,7 +320,7 @@ fn spawn_tts() -> Result<(Child, ChildStdin)> {
 // ---------------------------------------------------------------------------
 
 /// Runs forever: hold the key, talk, release, hear the answer.
-pub async fn run(convo: &mut Conversation, mut callouts: UnboundedReceiver<Callout>) -> Result<()> {
+pub async fn run(convo: &mut Assistant, mut callouts: UnboundedReceiver<Callout>) -> Result<()> {
     // Fail early (with a clear message) if the speech tools aren't installed.
     for p in [WHISPER_EXE, WHISPER_MODEL] {
         if !Path::new(p).exists() {
@@ -376,7 +376,7 @@ pub async fn run(convo: &mut Conversation, mut callouts: UnboundedReceiver<Callo
 }
 
 /// One full turn: audio -> text -> Claude -> speech.
-async fn handle_utterance(convo: &mut Conversation, tts: &mut Speaker, samples: &[f32], rate: u32, wav: &Path) -> Result<()> {
+async fn handle_utterance(convo: &mut Assistant, tts: &mut Speaker, samples: &[f32], rate: u32, wav: &Path) -> Result<()> {
     write_wav(wav, samples, rate)?;
     let Some(text) = transcribe(wav).await? else {
         println!("[heard nothing]");

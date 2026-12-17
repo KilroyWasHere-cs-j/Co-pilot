@@ -12,7 +12,7 @@
 //! The conversation history (`messages`) is kept for the whole session, so Claude
 //! remembers earlier questions ("what about the next one?").
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -59,15 +59,15 @@ pub struct Conversation {
     state: SharedState,
     /// The manual (read by `search_manual`).
     manual: Arc<Manual>,
-    /// Checklist progress (read/changed by the checklist tools). Needs `&mut`, which is
-    /// why `run_tool` takes `&mut self`.
-    checklists: Runner,
+    /// Checklist progress (read/changed by the checklist tools). Shared with the instant
+    /// command path in `assistant.rs`, hence `Arc<Mutex<..>>`.
+    checklists: Arc<Mutex<Runner>>,
     /// Full message history in the API's JSON format: alternating user/assistant turns.
     messages: Vec<Value>,
 }
 
 impl Conversation {
-    pub fn new(client: Client, state: SharedState, manual: Arc<Manual>, checklists: Runner) -> Self {
+    pub fn new(client: Client, state: SharedState, manual: Arc<Manual>, checklists: Arc<Mutex<Runner>>) -> Self {
         Self { client, state, manual, checklists, messages: Vec::new() }
     }
 
@@ -111,12 +111,13 @@ impl Conversation {
     /// Executes one tool call and returns its result as text for Claude to read.
     /// Errors are returned as text ("Error: ...") rather than failing the whole
     /// question, so Claude can see what went wrong and react (e.g. ask which checklist).
-    fn run_tool(&mut self, name: &str, input: &Value) -> String {
+    fn run_tool(&self, name: &str, input: &Value) -> String {
         // Take a private copy of the telemetry so we don't hold the lock while working.
         let snap = self.state.read().unwrap().clone();
 
         // Helper: turn a checklist `Result<String>` into plain text.
-        let or_err = |r: Result<String>| r.unwrap_or_else(|e| format!("Error: {e:#}"));
+        let or_err = |r: Result<crate::checklist::Reply>| r.map(|x| x.llm).unwrap_or_else(|e| format!("Error: {e:#}"));
+        let mut ck = self.checklists.lock().unwrap();
 
         match name {
             // ---- live data ----
@@ -130,11 +131,11 @@ impl Conversation {
                 if hits.is_empty() { "No matches.".into() } else { hits.join("\n\n---\n\n") }
             }
             // ---- checklists (state machine lives in checklist.rs) ----
-            "list_checklists" => self.checklists.list(),
-            "start_checklist" => or_err(self.checklists.start(input["name"].as_str().unwrap_or(""), &snap)),
-            "complete_item" => or_err(self.checklists.complete(input["skipped"].as_bool().unwrap_or(false), &snap)),
-            "checklist_status" => self.checklists.status(&snap),
-            "abort_checklist" => self.checklists.abort(),
+            "list_checklists" => ck.list(),
+            "start_checklist" => or_err(ck.start(input["name"].as_str().unwrap_or(""), &snap)),
+            "complete_item" => or_err(ck.complete(input["skipped"].as_bool().unwrap_or(false), &snap)),
+            "checklist_status" => ck.status(&snap).llm,
+            "abort_checklist" => ck.abort().llm,
             other => format!("Unknown tool: {other}"),
         }
     }

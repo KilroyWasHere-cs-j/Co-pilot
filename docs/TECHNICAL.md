@@ -291,3 +291,57 @@ throughout, so a partial or absent file is fine; a malformed file is a startup e
 - Only the last packet is remembered, so slow trends (e.g. "airspeed decaying") aren't detectable yet.
 - No flap-state callouts: the lever-to-percent mapping is uncalibrated.
 - Voice mode drains callouts only between utterances, so one arriving mid-LLM-call is delivered afterwards.
+
+## 11. Brain backends and the instant command path
+
+```
+text/voice ─► Assistant::ask ─► intents::parse ─hit─► Runner (Reply.spoken)        instant, no network
+                                      │ miss
+                                      ▼
+                              Brain::Cli(CliBrain)   default; `claude -p`, uses the Claude plan
+                              Brain::Api(Conversation)   COPILOT_BRAIN=api; Messages API + tool loop
+```
+
+**Motivation:** the Claude API bills separately from a Claude app subscription. The default backend therefore
+shells out to the Claude Code CLI, and the most frequent interactions (checklist commands) bypass any model.
+
+### `assistant.rs`
+`Assistant { brain, checklists: Arc<Mutex<Runner>>, state }`. `ask()` tries `try_intent` first (holds the std
+`Mutex` only synchronously, never across `.await`), else `brain.ask()`. `Brain` is an enum, not a trait object,
+to avoid `async_trait`.
+
+### `intents.rs`
+Pure `parse(text, &Runner) -> Option<Intent>` over normalized words (lowercase, punctuation stripped, number
+words -> digits). Deliberately strict so ordinary questions aren't hijacked:
+- Start: needs the word "checklist" or a leading `run`/`begin`; all non-digit words of a checklist name must
+  appear; a spoken digit narrows variants; several survivors -> `Which`.
+- While a checklist runs: abort / skip (<=3 words) / repeat phrases / **acknowledgement** = <=4 words, each in the
+  `ACK` list or a word of the current item's challenge/response (so "gear down" answers "Landing gear / DOWN").
+- List: "what checklists ...".
+Tests cover hijack-resistance (`"how do I start engine 3"` -> `None`).
+
+### `checklist::Reply`
+Every runner operation returns `Reply { llm, spoken }`: `llm` is the instruction-laden text the API backend feeds
+back as a tool result; `spoken` is short natural text read directly (e.g. "Landing gear confirmed. Flaps.").
+
+### `cli_brain.rs`
+One `claude -p` process per question; prompt on **stdin** (can be many KB; Windows argv limits). Flags:
+`--model <haiku|...> --tools "" --strict-mcp-config --disable-slash-commands --no-session-persistence
+--setting-sources user --system-prompt <SYSTEM>`, `cwd = %TEMP%` (no project/CLAUDE.md discovery). `--bare` is
+**not** used: it skips keychain/OAuth auth, which is how a plan login works.
+
+Because there are no tools, context is *pre-fetched* into the prompt: `<live_state>` (raw telemetry JSON),
+`<checklist>` (`Runner::status().llm`), `<manual_excerpts>` (top 2 pages, each capped at 3500 chars, searched with
+the question plus the previous one), then the last 4 Pilot/Co-pilot exchanges, then the new question. 60 s timeout.
+"Not logged in" in stdout/stderr -> a clear error.
+
+**Verification status:** prompt building and process plumbing are unit-tested against a stand-in `.cmd`
+program, and the full text mode was run end to end with it. The real `claude` binary could **not** be exercised:
+the bundled CLI wasn't logged in (`claude auth status` -> `loggedIn: false`). Flag compatibility was checked
+against `claude --help` (v2.1.347) only. Expect to adjust on first real use (e.g. user-level hooks in
+`~/.claude/settings.json` are still loaded by `--setting-sources user` and add latency).
+
+### Related fixes made along the way
+- `Manual::load` now tolerates non-UTF-8 bytes (the earlier `read_to_string` would have failed at startup on
+  `pdftotext` output); docs now use `pdftotext -enc UTF-8`.
+- Manual search ignores common stopwords so spoken questions ("what does the ... do") don't match every page.

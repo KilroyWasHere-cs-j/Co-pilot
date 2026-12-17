@@ -22,16 +22,24 @@ cd C:\Users\gmtow\Documents\git\copilot
 cargo build
 ```
 
-### 1.2 Set your API key
+### 1.2 Connect the AI brain (uses your Claude plan)
 
-The assistant's intelligence comes from the Claude API (this costs a small amount per question).
-Set the key for the current terminal window:
+Questions that aren't simple checklist commands go to Claude through the **Claude Code command-line tool**, so they
+count against your Claude subscription instead of separate API billing.
 
-```powershell
-$env:ANTHROPIC_API_KEY = "sk-ant-..."
-```
+1. Make sure the `claude` command exists in a terminal (`claude --version`). If not, install Claude Code
+   (see Anthropic's Claude Code docs), or point the program at a copy with
+   `$env:COPILOT_CLAUDE_PATH = "C:\path\to\claude.exe"`.
+2. Log in **once**: `claude auth login` (it opens your browser). The Claude desktop app's own login is
+   separate, so the terminal tool needs this step even if the app is signed in.
+3. Optional: pick the model with `$env:COPILOT_CLI_MODEL = "sonnet"` (default `haiku`: fastest and lightest on
+   your plan limits).
 
-(Use *System Properties > Environment Variables* to make it permanent. Never commit the key to git.)
+> **Plan usage:** each AI answer is one headless Claude Code run and uses your plan's allowance. Checklist
+> commands, callouts and `watch` use **no** AI and cost nothing. Check that this use fits your plan's terms.
+
+**Prefer the API instead?** Set `$env:COPILOT_BRAIN = "api"` and `$env:ANTHROPIC_API_KEY = "sk-ant-..."`
+(billed separately; you can set a monthly spend cap in the Anthropic Console).
 
 ### 1.3 Make the manual searchable
 
@@ -39,7 +47,7 @@ The program reads a plain-text copy of the manual. Create it once from the PDF i
 
 ```powershell
 New-Item -ItemType Directory -Force data | Out-Null
-pdftotext -layout "module_manuals\DCS C-130J User Manual.pdf" data\c130j_manual.txt
+pdftotext -enc UTF-8 -layout "module_manuals\DCS C-130J User Manual.pdf" data\c130j_manual.txt
 ```
 
 (`pdftotext` comes with Poppler / MSYS2. The `data/` text file is not committed to git.)
@@ -124,7 +132,9 @@ $env:COPILOT_VOICE = "Microsoft Zira Desktop"
 - "What checklists do you have?"
 - "Run the engine start checklist for engine 3."
 - "Run the before landing checklist."
-- Then answer each challenge: **"Check"**, **"Done"**, or **"Skip"**. Say **"Checklist status"** or **"Abort checklist"** any time.
+- Then answer each challenge: **"Check"**, **"Done"**, **"Gear down"** (echoing the item works too) or **"Skip"**.
+  Say **"Say again"** to hear the item and expected answer, or **"Abort checklist"** any time.
+- These commands are recognized by simple rules - **instant, and no AI used**. Longer sentences go to the AI.
 
 ### How a checklist plays out
 
@@ -191,14 +201,18 @@ All are marked **DRAFT**. To add or change checklists, see the *Checklist file f
 - **One question at a time.** While the co-pilot is thinking (a few seconds), a new key press is ignored.
 - **It can be wrong.** It's told never to invent numbers and to say so when the manual doesn't cover
   something, but always verify against the manual for anything important.
-- **Cost.** Each question is a Claude API call, and the conversation history grows through a session.
-  Restart the program for a fresh, cheaper conversation.
+- **Plan usage.** Each free-form question is one Claude Code run against your plan (last 4 exchanges are replayed
+  as context). Checklist commands and callouts are free.
+- **The CLI backend is not yet verified with a real login** - it was tested against a stand-in program. First real
+  run may need flag tweaks.
 
 ## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `set ANTHROPIC_API_KEY` error | Set the key (step 1.2) in the *same terminal* you run `cargo run` from. |
+| "not logged in" / "could not run `claude`" | Do step 1.2: `claude auth login`, or set `COPILOT_CLAUDE_PATH`. |
+| `set ANTHROPIC_API_KEY` error | Only with `COPILOT_BRAIN=api`: set the key in the same terminal. |
+| Answers take ~5-10 s | Normal for the CLI backend (startup + model). Checklist commands are instant. |
 | `No such file ... c130j_manual.txt` | Do step 1.3. |
 | "No telemetry received from DCS yet." | Is DCS running with the Lua installed (step 1.4)? Check with `cargo run -- watch`. |
 | `watch` prints nothing | You must be **in a cockpit** (not the map/briefing). Check `Saved Games\DCS\Logs\dcs.log` for Lua errors mentioning `copilot_export`. |
@@ -211,4 +225,4 @@ All are marked **DRAFT**. To add or change checklists, see the *Checklist file f
 ## 8. Privacy
 
 - The microphone stream is open while voice mode runs, but audio is **only kept while you hold the key**, saved to a temp file for recognition, and never uploaded.
-- Sent to Anthropic's API: the recognized text, your live flight/cockpit values when Claude asks for them, and manual excerpts it searches for.
+- Sent to Anthropic (via the claude tool or API): the recognized text, your live flight/cockpit values when Claude asks for them, and manual excerpts it searches for.
