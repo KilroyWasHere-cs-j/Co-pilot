@@ -1,0 +1,187 @@
+# C-130J AI Co-pilot - User Guide
+
+An AI "right-seat" co-pilot for the **DCS World C-130J**. You talk to it (or type), and it can:
+
+- **Answer questions** from the DCS C-130J manual ("What does the nacelle shutoff valve switch do?").
+- **Read your live aircraft state** ("What's my airspeed and altitude?").
+- **Run checklists with you**, reading each challenge, waiting for your response, and **checking your cockpit switches itself** where it can.
+
+> **Status: early / draft.** The checklists are *drafts built from the DCS manual*, not official
+> procedures. Some switch values are unverified (see [Known limits](#known-limits)).
+
+---
+
+## 1. One-time setup
+
+You need: Windows, DCS World with the C-130J module, [Rust](https://rustup.rs), and an Anthropic API key.
+
+### 1.1 Get the program
+
+```powershell
+cd C:\Users\gmtow\Documents\git\copilot
+cargo build
+```
+
+### 1.2 Set your API key
+
+The assistant's intelligence comes from the Claude API (this costs a small amount per question).
+Set the key for the current terminal window:
+
+```powershell
+$env:ANTHROPIC_API_KEY = "sk-ant-..."
+```
+
+(Use *System Properties > Environment Variables* to make it permanent. Never commit the key to git.)
+
+### 1.3 Make the manual searchable
+
+The program reads a plain-text copy of the manual. Create it once from the PDF in `module_manuals/`:
+
+```powershell
+New-Item -ItemType Directory -Force data | Out-Null
+pdftotext -layout "module_manuals\DCS C-130J User Manual.pdf" data\c130j_manual.txt
+```
+
+(`pdftotext` comes with Poppler / MSYS2. The `data/` text file is not committed to git.)
+
+### 1.4 Connect DCS (live data)
+
+This is what lets the co-pilot see your airspeed and cockpit switches.
+
+1. Copy `lua\copilot_export.lua` into `C:\Users\<you>\Saved Games\DCS\Scripts\`.
+2. Open `Saved Games\DCS\Scripts\Export.lua` and add this line at the **very end**:
+   ```lua
+   dofile(lfs.writedir().."Scripts\\copilot_export.lua")
+   ```
+3. Restart DCS.
+
+Nothing else in your Export.lua is changed, so other export scripts keep working. If the co-pilot
+program isn't running, DCS just ignores it.
+
+### 1.5 Voice setup (optional - only for voice mode)
+
+Voice needs a speech-recognition engine, downloaded into the (git-ignored) `tools/` folder:
+
+```powershell
+New-Item -ItemType Directory -Force tools\whisper, tools\models | Out-Null
+Invoke-WebRequest https://github.com/ggml-org/whisper.cpp/releases/download/b5907/whisper-bin-x64.zip -OutFile tools\whisper.zip
+Expand-Archive tools\whisper.zip tools\whisper
+Invoke-WebRequest https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin -OutFile tools\models\ggml-base.en.bin
+```
+
+That is about 10 MB + 150 MB. Speech recognition runs **locally on your CPU**; your voice is not
+sent anywhere. Only the recognized *text* goes to Claude. Spoken replies use Windows' built-in voices.
+
+---
+
+## 2. Running it
+
+| Command | What it does |
+|---|---|
+| `cargo run` | **Text mode** - type questions at a `you>` prompt. |
+| `cargo run -- voice` | **Voice mode** - hold the push-to-talk key and speak. |
+| `cargo run -- watch` | **Diagnostic** - prints cockpit switch values as you move them in DCS. |
+
+Start it before or after DCS; order doesn't matter.
+
+### Voice mode
+
+1. Run `cargo run -- voice`.
+2. **Hold** the push-to-talk key (default **Right Ctrl**), speak, and **release**.
+3. After a second or two you'll hear the answer. Pressing the key again cuts the co-pilot off mid-sentence.
+
+Change the key with an environment variable before launching:
+
+```powershell
+$env:COPILOT_PTT_KEY = "f13"      # also: lctrl rshift lshift ralt lalt capslock scrolllock pause insert f1..f24
+```
+
+**Tip for HOTAS users:** bind a stick/throttle button to **F13-F24** in your HOTAS software (these keys
+don't exist on normal keyboards, so they never clash with DCS commands), then set `COPILOT_PTT_KEY=f13`.
+The key is read globally, so it works while DCS has focus.
+
+Pick a different voice (list yours with the command below):
+
+```powershell
+Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | % { $_.VoiceInfo.Name }
+$env:COPILOT_VOICE = "Microsoft Zira Desktop"
+```
+
+---
+
+## 3. What to say
+
+**Systems questions** (answered from the manual, with page numbers when relevant)
+- "How does automatic engine start work?"
+- "What's the throttle range for an engine start?"
+- "What does the divider valve switch do?"
+
+**Live state**
+- "What's my altitude and airspeed?"
+- "Is the gear up or down?"
+
+**Checklists**
+- "What checklists do you have?"
+- "Run the engine start checklist for engine 3."
+- "Run the before landing checklist."
+- Then answer each challenge: **"Check"**, **"Done"**, or **"Skip"**. Say **"Checklist status"** or **"Abort checklist"** any time.
+
+### How a checklist plays out
+
+> **You:** Run engine start checklist for engine 3.
+> **Co-pilot:** Draft checklist from the manual, not official. Nacelle shutoff valve confirmed auto. Bleed air source?
+> **You:** APU bleed on.
+> **Co-pilot:** Engine 3 power lever?
+> **You:** In the range, check.
+> *...and so on. When you move the engine switch to RUN, it notices and finishes the checklist itself.*
+
+Items the co-pilot can **see** in your cockpit are ticked off automatically. If a switch is **wrong**
+(e.g. gear lever up when the checklist wants it down) it warns you instead. Items it can't see
+(gauges, MGT rise, etc.) it simply asks you about.
+
+---
+
+## 4. Available checklists
+
+| Name | Notes |
+|---|---|
+| `Engine Start 1` ... `Engine Start 4` | Per-engine start. Auto-checks the nacelle valve and the RUN position. |
+| `Before Landing` | Gear lever and landing lights are auto-checked; flaps is verbal. |
+
+All are marked **DRAFT**. To add or change checklists, see the *Checklist file format* section of
+[TECHNICAL.md](TECHNICAL.md) - it's a short text file per checklist, no programming needed.
+
+---
+
+## 5. Known limits
+
+- **Not yet flown in DCS.** The data bridge and voice path have been built and unit-tested, but not
+  verified in a live sim session. Expect a calibration pass (see below).
+- **Calibrate with `watch`.** The nacelle-valve values and the flap lever mapping are *inferred*.
+  Run `cargo run -- watch`, flip those switches in the cockpit, and compare the printed values with
+  the ones in `checklists/*.toml`.
+- **Gauges aren't read yet** (engine NG/MGT, start timer), so those checklist items are spoken confirmations.
+- **One question at a time.** While the co-pilot is thinking (a few seconds), a new key press is ignored.
+- **It can be wrong.** It's told never to invent numbers and to say so when the manual doesn't cover
+  something, but always verify against the manual for anything important.
+- **Cost.** Each question is a Claude API call, and the conversation history grows through a session.
+  Restart the program for a fresh, cheaper conversation.
+
+## 6. Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| `set ANTHROPIC_API_KEY` error | Set the key (step 1.2) in the *same terminal* you run `cargo run` from. |
+| `No such file ... c130j_manual.txt` | Do step 1.3. |
+| "No telemetry received from DCS yet." | Is DCS running with the Lua installed (step 1.4)? Check with `cargo run -- watch`. |
+| `watch` prints nothing | You must be **in a cockpit** (not the map/briefing). Check `Saved Games\DCS\Logs\dcs.log` for Lua errors mentioning `copilot_export`. |
+| `missing tools/whisper/...` | Do step 1.5. |
+| "[heard nothing]" | Hold the key *before* speaking and for the whole phrase; check Windows' default microphone. |
+| Words misheard | Speak the jargon clearly ("nacelle", "FADEC"). A larger model (`ggml-small.en.bin`) is more accurate but slower: change `WHISPER_MODEL` in `src/voice.rs`. |
+| Nothing is spoken | Test Windows voices with the voice-list command in section 2. |
+| Wrong default mic | Set it in Windows *Settings > System > Sound > Input*. |
+
+## 7. Privacy
+
+- The microphone stream is open while voice mode runs, but audio is **only kept while you hold the key**, saved to a temp file for recognition, and never uploaded.
+- Sent to Anthropic's API: the recognized text, your live flight/cockpit values when Claude asks for them, and manual excerpts it searches for.

@@ -1,0 +1,22 @@
+[package]
+name = "copilot"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Error handling: one catch-all error type with `.context("...")` breadcrumbs.
+anyhow = "1"
+# Microphone capture (WASAPI on Windows). Used only in voice mode.
+cpal = "0.15"
+# Writes the recorded microphone samples to a .wav file for whisper.cpp to read.
+hound = "3"
+# HTTP client for the Claude API. rustls = pure-Rust TLS, so no OpenSSL needed on Windows.
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# JSON/TOML (de)serialization.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Async runtime: UDP socket, subprocesses (whisper, PowerShell TTS), timers.
+tokio = { version = "1", features = ["full"] }
+toml = "0.8"
+# Raw Win32 bindings; we only need GetAsyncKeyState for the global push-to-talk key.
+windows-sys = { version = "0.59", features = ["Win32_UI_Input_KeyboardAndMouse"] }

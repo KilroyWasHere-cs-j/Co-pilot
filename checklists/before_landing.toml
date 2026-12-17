@@ -1,0 +1,28 @@
+# BEFORE LANDING - a minimal draft. See docs/TECHNICAL.md for the file format.
+# Gear lever: DOWN=0.0, UP=1.0. Landing lights: OFF=0, ON=1 (from the module's input bindings).
+# Flaps is verbal because the lever position (arg 16) -> percent mapping is not calibrated yet.
+
+name = "Before Landing"
+draft = true
+description = "Minimal landing configuration check. Draft: items beyond gear/flaps/lights need an authoritative source."
+
+[[items]]
+challenge = "Landing gear"
+response = "DOWN"
+auto = [{ key = "cockpit.gear_lever", op = "<=", value = 0.01 }]
+source = "manual p.41"
+
+[[items]]
+challenge = "Flaps"
+response = "Set as required for approach"
+note = "Gear-up with flaps beyond 70% triggers a warning."
+source = "manual p.61, p.67"
+
+[[items]]
+challenge = "Landing lights"
+response = "ON"
+auto = [
+  { key = "cockpit.landing_left", op = ">=", value = 0.99 },
+  { key = "cockpit.landing_right", op = ">=", value = 0.99 },
+]
+source = "manual p.92-94"

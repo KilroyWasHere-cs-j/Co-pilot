@@ -1,0 +1,228 @@
+# C-130J AI Co-pilot - Technical Reference
+
+For people changing the code. User-level instructions are in [USER_GUIDE.md](USER_GUIDE.md).
+Source files are heavily commented; this document gives the big picture and the contracts between parts.
+
+---
+
+## 1. Architecture
+
+```
+ ┌───────────────── DCS World ─────────────────┐
+ │  copilot_export.lua (called each frame)     │
+ │   reads flight data + cockpit arguments     │
+ └───────────────┬─────────────────────────────┘
+                 │ UDP JSON, 4 Hz, 127.0.0.1:7777
+                 ▼
+ ┌──────────────────────── copilot (Rust, tokio) ─────────────────────────┐
+ │ telemetry.rs ──► SharedState (Arc<RwLock<serde_json::Value>>, newest   │
+ │                  packet only)                                          │
+ │                       │ read                                           │
+ │  voice.rs             ▼                                                │
+ │  PTT key ► mic ► whisper-cli ► text ──► query_model.rs ◄── knowledge.rs│
+ │                                          Conversation      (manual)    │
+ │  Windows TTS ◄── reply text ◄──────────┐   │  ▲ tool results           │
+ │  (PowerShell/SAPI)                     │   ▼  │                        │
+ │                                        │  Claude API ◄─► checklist.rs  │
+ │  text mode: stdin/stdout ──────────────┘  (HTTPS)         (Runner)     │
+ └────────────────────────────────────────────────────────────────────────┘
+```
+
+Design principles:
+
+1. **Claude is the conversationalist; code is the source of truth.** Anything that must be *correct*
+   (checklist order, switch checks, manual text, live numbers) is computed by deterministic Rust and
+   handed to Claude as tool results. Claude decides what to call and how to phrase it.
+2. **Telemetry is free-form JSON.** New values need only a Lua edit.
+3. **Degrade, don't break.** Missing telemetry makes checklist items verbal; a failed question prints
+   an error and the loop continues; UDP loss is harmless.
+
+## 2. Repository layout
+
+| Path | Purpose |
+|---|---|
+| `src/main.rs` | Entry point; mode selection (`text` / `voice` / `watch`). |
+| `src/telemetry.rs` | UDP listener -> `SharedState`; `watch` diagnostic. |
+| `src/knowledge.rs` | Manual loader + keyword search. |
+| `src/checklist.rs` | Checklist loading, rule evaluation, `Runner` state machine, tests. |
+| `src/query_model.rs` | Claude API client, tool definitions, tool dispatch, tool-use loop. |
+| `src/voice.rs` | Push-to-talk, mic capture, whisper subprocess, TTS subprocess, voice loop. |
+| `lua/copilot_export.lua` | DCS-side exporter. Installed into the user's Saved Games. |
+| `checklists/*.toml` | Checklist data. |
+| `data/c130j_manual.txt` | Generated from the PDF (gitignored). |
+| `tools/` | Downloaded whisper.cpp + model (gitignored). |
+| `module_manuals/` | Source PDF. |
+
+Dependencies (`Cargo.toml`): `tokio` (async runtime), `reqwest` (HTTP, rustls), `serde`/`serde_json`/`toml`,
+`anyhow`, `cpal` (mic), `hound` (WAV), `windows-sys` (`GetAsyncKeyState`).
+
+## 3. Telemetry protocol
+
+**Transport:** UDP datagram, UTF-8 JSON object, one per packet, sent by Lua to `127.0.0.1:7777`,
+~4 Hz. Receiver keeps the latest valid packet; malformed packets are ignored; no sequencing/acks.
+
+**Schema** (all optional; consumers must tolerate absence):
+
+| Key | Unit | Source |
+|---|---|---|
+| `t` | s | `LoGetModelTime()` |
+| `alt_msl_m` | m | `LoGetAltitudeAboveSeaLevel()` |
+| `ias_ms` | m/s | `LoGetIndicatedAirSpeed()` |
+| `mach` | - | `LoGetMachNumber()` |
+| `heading_rad`, `pitch_rad`, `bank_rad` | rad | `LoGetSelfData()` |
+| `vs_ms` | m/s | `LoGetVerticalVelocity()` |
+| `gear`, `flaps` | 0..1 | `LoGetMechInfo()` - **only present if the module supplies it** |
+| `cockpit.<name>` | raw arg value | `GetDevice(0):get_argument_value(arg)` |
+
+Claude receives the raw JSON from `get_flight_state` and does unit conversion itself (the system prompt
+could be extended to require ft/kt if it proves unreliable).
+
+### Cockpit arguments
+
+`copilot_export.lua`'s `ARGS` table maps friendly names to argument numbers taken from the module:
+`<DCS>/Mods/aircraft/C130J/Cockpit/Scripts/clickabledata.lua`. The number is the 4th parameter of the
+element constructor and is also embedded in the element name (`PNT_ENGSTART_1_310` -> 310).
+Value meanings come from `Input/C-130J/{keyboard,joystick}/default.lua` (`value_down`/`value_up`):
+
+| Control | Values |
+|---|---|
+| Engine control switch (310-313) | MOTOR -0.33, STOP 0.0, RUN 0.5, START 1.0 |
+| Gear lever (126) | DOWN 0.0, UP 1.0 |
+| Landing lights (32, 33), APU bleed (355) | OFF 0, ON 1 |
+| Nacelle shutoff (390-393) | **inferred** CLOSE -1, AUTO 0, OPEN 1 |
+| Flap lever (16) | continuous 0..1; % mapping uncalibrated |
+
+Use `cargo run -- watch` to observe the true values for any control.
+
+**Caveat:** `get_argument_value` from the export environment is the standard community technique
+(used by DCS-BIOS) but is unverified against this specific module in a live session.
+
+## 4. The model loop (`query_model.rs`)
+
+`Conversation::ask(text)`:
+
+1. Append `{"role":"user","content":text}` to `messages`.
+2. `POST /v1/messages` with `model`, `system`, full `messages`, and `tools`.
+3. Append the assistant `content` blocks verbatim.
+4. If it has no `tool_use` blocks -> return the concatenated text blocks.
+5. Otherwise run each tool via `run_tool`, append **one** user message holding all `tool_result` blocks
+   (each referencing its `tool_use_id`), and loop. Max 6 rounds.
+
+`messages` grows for the lifetime of the process (cost grows with it). A summarize/trim step would be the
+natural next improvement.
+
+### Tools
+
+| Tool | Args | Returns |
+|---|---|---|
+| `get_flight_state` | - | Latest telemetry JSON, or "No telemetry received". |
+| `search_manual` | `query` | Top-3 pages as `[page N]\n...`. |
+| `list_checklists` | - | One line per checklist. |
+| `start_checklist` | `name` | Start text + first item that needs the pilot. |
+| `complete_item` | `skipped?` | Next item, or COMPLETE + log. |
+| `checklist_status` | - | Progress, log, current item. |
+| `abort_checklist` | - | Confirmation. |
+
+To add a tool: (1) add its schema to the `tools` array in `call()`, (2) add a match arm in `run_tool()`,
+(3) mention when to use it in the schema description (and `SYSTEM` if behaviour needs steering).
+Tool results are plain text; their wording is effectively a prompt to Claude (e.g. "Warn the pilot.").
+
+Errors inside tools are returned as `Error: ...` text so Claude can recover conversationally.
+HTTP/API failures bubble up as `Err` and are printed by the caller.
+
+## 5. Checklists (`checklist.rs`)
+
+### File format (`checklists/*.toml`)
+
+```toml
+name = "Before Landing"          # required
+description = "..."              # optional, shown by list_checklists
+draft = true                     # optional; assistant states "draft, not official" once
+variants = ["1","2","3","4"]     # optional; see below
+
+[[items]]                        # one per line, in order
+challenge = "Landing gear"       # required - what is called
+response  = "DOWN"               # required - expected answer
+note   = "..."                   # optional - extra detail Claude may mention
+source = "manual p.41"           # optional - citation
+auto = [                         # optional - telemetry rules, ALL must pass
+  { key = "cockpit.gear_lever", op = "<=", value = 0.01 },
+]
+```
+
+- `op` is one of `>= <= > < ==`; `==` passes within ±0.02.
+- `key` is a dotted path into the telemetry JSON.
+- **Variants:** if `variants` is set, the file text is parsed once per value with every `{n}` replaced
+  (textual substitution *before* TOML parsing, so it also works inside `key`) and the name becomes
+  `"<name> <value>"`.
+
+### Item outcomes (`eval_auto`)
+
+| Result | Meaning | Runner action |
+|---|---|---|
+| `None` | no rules / key missing / bad op | treat as **verbal** (stop and ask) |
+| `Some((true, _))` | all rules pass | **auto-verify**, continue to next item |
+| `Some((false, why))` | data present, rule fails | stop; append `TELEMETRY DISAGREES: why` |
+
+### Runner state machine
+
+`Runner { lists, active: Option<Active{list, next, log}> }`. Only one run at a time; `start` replaces it.
+`advance()` is the single place that moves forward: it loops over items, auto-verifying while rules pass,
+and stops at the first item needing the pilot, or finishes (clearing `active`) and returns the log.
+Auto-verification is re-evaluated each time `advance` runs, i.e. on `start` and on every `complete_item`
+(there is no background polling, so an item that becomes true *later* is noticed at the next call).
+
+### Tests
+
+`cargo test` exercises loading, variant expansion, auto-verify, disagreement, and the no-telemetry fallback
+against the real files in `checklists/`.
+
+## 6. Manual search (`knowledge.rs`)
+
+`pdftotext -layout` output split on `\x0c` -> one string per page. Score per page =
+`10 * (#distinct query terms present) + (term occurrences / sqrt(page word count))`, terms of 3+ letters.
+Weakness: no synonyms/stemming ("start" vs "starting" are different tokens). Upgrade path: embeddings or
+BM25 in this one file; the `search(&str, usize) -> Vec<String>` signature can stay.
+
+## 7. Voice pipeline (`voice.rs`)
+
+| Stage | Implementation | Notes |
+|---|---|---|
+| Trigger | `GetAsyncKeyState(vk) & 0x8000`, polled every 20 ms | Global; works while DCS is focused. Key from `COPILOT_PTT_KEY`. |
+| Capture | `cpal` default input device; f32/i16/u16 -> mono f32 | Stream opened once on a dedicated parked thread (`cpal::Stream` is `!Send`). Samples are only stored while the `recording` atomic is true. |
+| Save | `hound` -> 16-bit mono WAV at the mic's native rate, `%TEMP%\copilot_ptt.wav` | whisper-cli resamples to 16 kHz itself. |
+| STT | `tools/whisper/Release/whisper-cli.exe -m ggml-base.en.bin -f <wav> -nt -np -t 4 --prompt <jargon>` | CPU only (avoid contention with DCS GPU). ~1 s/phrase measured. Output of `[...]`/`(...)` = no speech -> ignored. |
+| LLM | `Conversation::ask` | Same path as text mode. |
+| TTS | One persistent `powershell` child running a read-lines-and-`Speak()` loop on `System.Speech` | Stdin = utterance queue. Interrupt = drop (kill) the child; respawned lazily. Voice via `COPILOT_VOICE`. |
+
+Control flow in `voice::run` is a single sequential loop: press edge -> `tts.stop()` + `rec.begin()`;
+release edge -> `rec.end()` -> if held >= 300 ms -> `handle_utterance` (blocking the loop while transcribing
+and asking, so presses during that time are missed by design).
+
+Threads: tokio runtime (main loop, UDP task, subprocess I/O), the cpal audio thread (driver callback ->
+mutex-protected `Vec<f32>`), and the parked owner thread.
+
+**Verification status:** whisper transcription was verified on synthesized speech
+("Run the before landing checklist. Nacelle shutoff valve, auto." -> correct). The mic capture, PTT
+polling, and TTS child were compiled but **not yet exercised on real hardware**.
+
+## 8. Extending
+
+| Goal | Where |
+|---|---|
+| New checklist | Add a `.toml` in `checklists/`. |
+| Verify a new switch automatically | Add to `ARGS` in the Lua; use `cockpit.<name>` in an `auto` rule; calibrate with `watch`. |
+| New assistant ability | New tool in `query_model.rs` (section 4). |
+| Better STT accuracy | Bigger model file + `WHISPER_MODEL` constant. |
+| Proactive callouts (altitude/speed/config) | New module with a loop reading `SharedState`, speaking via `Speaker`; keep it rule-based (no LLM) for latency/cost. |
+| **Cockpit actions** (Claude flips switches) | Needs a *reverse* channel: Lua listening on a UDP socket and calling `GetDevice(device_id):performClickableAction(command, value)`. Device/command IDs are in the module's `command_defs.lua`/`devices.lua`; values as in section 3. Recommend a confirm-before-act step. |
+| Joystick PTT | Replace `is_down` with a DirectInput/XInput poll. |
+
+## 9. Known issues / risks
+
+- Telemetry bridge unverified in a live DCS session (see section 3 caveat); `LoGetMechInfo` may not support the C-130J.
+- Nacelle-valve and flap values inferred, not observed.
+- Conversation history is unbounded.
+- Manual search is purely lexical.
+- Voice loop is half-duplex and single-threaded.
+- API key is read from the environment only; there is no retry/backoff on API errors.

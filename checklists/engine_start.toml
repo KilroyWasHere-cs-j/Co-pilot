@@ -1,0 +1,56 @@
+# ENGINE START - one file, four checklists.
+#
+# Format reference: docs/TECHNICAL.md ("Checklist file format").
+# `variants` makes the loader produce "Engine Start 1".."Engine Start 4"; every {n} in this
+# file (including inside auto keys) is replaced by the variant value before parsing.
+# `auto` rules compare live telemetry; all rules in the list must pass. Switch values come from
+# the module's own input bindings: engine control switch MOTOR=-0.33 STOP=0 RUN=0.5 START=1.0.
+# The nacelle valve value (AUTO=0) is INFERRED - verify with `cargo run -- watch`.
+
+name = "Engine Start"
+variants = ["1", "2", "3", "4"]   # expands to "Engine Start 1".."Engine Start 4"; {n} is substituted
+draft = true
+description = "Start of engine {n}. Draft built from the DCS C-130J manual v0.9.1 (Powerplant/Bleed Air); not an official procedure."
+
+[[items]]
+challenge = "Bleed air source"
+response = "APU bleed air ON, or another running engine supplying bleed air"
+note = "Starter will not engage without bleed air."
+source = "manual p.96-97"
+
+[[items]]
+challenge = "Engine {n} nacelle shutoff valve switch"
+response = "AUTO"
+note = "A start with the shutoff valve closed fails for lack of bleed air."
+source = "manual p.97"
+auto = [{ key = "cockpit.nacelle{n}", op = "==", value = 0.0 }]
+
+[[items]]
+challenge = "Engine {n} power lever"
+response = "Between 13 and 33 degrees PLA"
+note = "FADEC will not start an engine outside this range. ENGINE DATA AMU page shows exact PLA."
+source = "manual p.76"
+
+[[items]]
+challenge = "Engine {n} control switch"
+response = "START, then release; it springs to RUN"
+note = "Green start light and a white box with timer appear on the ENGINE STATUS page."
+source = "manual p.79"
+
+[[items]]
+challenge = "Light-off"
+response = "50 C MGT rise within 12 seconds of fuel flow and ignition"
+note = "No light-off aborts the start. After an abort, select MOTOR to clear fuel and cool, then STOP."
+source = "manual p.76, p.79"
+
+[[items]]
+challenge = "Start completion"
+response = "NG through 65.5% starter cut-out within 70 seconds; start light out"
+note = "Stagnated start aborts if NG is not at cut-out speed within 70 seconds."
+source = "manual p.76"
+
+[[items]]
+challenge = "Engine {n} control switch"
+response = "RUN"
+source = "manual p.79"
+auto = [{ key = "cockpit.eng{n}", op = "==", value = 0.5 }]
