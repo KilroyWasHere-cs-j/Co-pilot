@@ -37,7 +37,8 @@ udp:setpeername("127.0.0.1", 7777)     -- must match the address in src/main.rs
 -- Value meanings (from the module's Input/*/default.lua key bindings):
 --   engine control switch (eng1..4): MOTOR -0.33, STOP 0.0, RUN 0.5, START 1.0
 --   gear lever:                      DOWN 0.0, UP 1.0
---   landing lights / APU bleed:      OFF 0, ON 1
+--   landing lights:                  OFF 0, ON 1
+--   apu_bleed (arg 355):             UNVERIFIED - it is a push button, so the value may be momentary
 --   nacelle shutoff valve:           INFERRED CLOSE -1 / AUTO 0 / OPEN 1  (verify with
 --                                    `cargo run -- watch`)
 --   flap_lever: 0..1 continuous; percent mapping not yet calibrated

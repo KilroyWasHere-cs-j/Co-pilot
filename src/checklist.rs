@@ -435,6 +435,38 @@ mod tests {
 
     /// No telemetry at all: auto items must degrade to verbal, with no false alarm.
     #[test]
+    fn all_checklists_present_and_nonempty() {
+        let r = runner();
+        let names = r.names();
+        for want in [
+            "Airdrop Run", "Airdrop Setup", "APU Start", "Before Landing", "Before Takeoff", "Electrical Power-Up",
+            "Engine Fire 1", "Engine Fire 4", "Engine Shutdown", "Engine Start 2",
+        ] {
+            assert!(names.iter().any(|n| n == want), "missing {want}: {names:?}");
+        }
+        for c in load_dir("checklists").unwrap() {
+            assert!(!c.items.is_empty(), "{} has no items", c.name);
+            assert!(c.items.iter().all(|i| i.source.is_some()), "{} has an item with no manual source", c.name);
+        }
+    }
+
+    /// Every `cockpit.<name>` an auto rule reads must actually be exported by the Lua script,
+    /// otherwise that item silently degrades to verbal forever.
+    #[test]
+    fn auto_keys_are_exported_by_the_lua() {
+        let lua = std::fs::read_to_string("lua/copilot_export.lua").unwrap();
+        for c in load_dir("checklists").unwrap() {
+            for it in &c.items {
+                for a in &it.auto {
+                    if let Some(name) = a.key.strip_prefix("cockpit.") {
+                        assert!(lua.contains(&format!("{name} =")), "{}: {} not exported by Lua", c.name, a.key);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn missing_key_falls_back_to_verbal() {
         let mut r = runner();
         let s = r.start("landing", &Value::Null).unwrap();

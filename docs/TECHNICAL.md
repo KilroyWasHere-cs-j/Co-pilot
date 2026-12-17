@@ -91,7 +91,8 @@ Value meanings come from `Input/C-130J/{keyboard,joystick}/default.lua` (`value_
 |---|---|
 | Engine control switch (310-313) | MOTOR -0.33, STOP 0.0, RUN 0.5, START 1.0 |
 | Gear lever (126) | DOWN 0.0, UP 1.0 |
-| Landing lights (32, 33), APU bleed (355) | OFF 0, ON 1 |
+| Landing lights (32, 33) | OFF 0, ON 1 |
+| APU bleed (355) | **unverified**: a push button, so the value may be momentary rather than the valve state |
 | Nacelle shutoff (390-393) | **inferred** CLOSE -1, AUTO 0, OPEN 1 |
 | Flap lever (16) | continuous 0..1; % mapping uncalibrated |
 
@@ -220,6 +221,8 @@ polling, and TTS child were compiled but **not yet exercised on real hardware**.
 | Proactive callouts (altitude/speed/config) | New module with a loop reading `SharedState`, speaking via `Speaker`; keep it rule-based (no LLM) for latency/cost. |
 | **Cockpit actions** (Claude flips switches) | Needs a *reverse* channel: Lua listening on a UDP socket and calling `GetDevice(device_id):performClickableAction(command, value)`. Device/command IDs are in the module's `command_defs.lua`/`devices.lua`; values as in section 3. Recommend a confirm-before-act step. |
 | Joystick PTT | Replace `is_down` with a DirectInput/XInput poll. |
+
+> Planned and not-yet-built work is tracked in [WISHLIST.md](WISHLIST.md).
 
 ## 9. Known issues / risks
 

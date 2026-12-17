@@ -1,0 +1,40 @@
+# BEFORE TAKEOFF. Draft: only items the manual itself calls out (ACAWS alert criteria, engine
+# controls). It is NOT a full takeoff checklist: add your SOP items as needed.
+# Engine control switch RUN = 0.5 (from the module's input bindings).
+name = "Before Takeoff"
+draft = true
+description = "Minimal takeoff configuration check from ACAWS alert criteria. Draft; far from a complete procedure."
+
+[[items]]
+challenge = "Engine control switches"
+response = "All four in RUN"
+auto = [
+  { key = "cockpit.eng1", op = "==", value = 0.5 },
+  { key = "cockpit.eng2", op = "==", value = 0.5 },
+  { key = "cockpit.eng3", op = "==", value = 0.5 },
+  { key = "cockpit.eng4", op = "==", value = 0.5 },
+]
+source = "manual p.79"
+
+[[items]]
+challenge = "ATCS switch"
+response = "ON"
+note = "With the parking brake released, weight on wheels and three or more power levers above 38 degrees PLA and ATCS OFF, the AUTOTHRUST alert triggers."
+source = "manual p.156"
+
+[[items]]
+challenge = "Elevator trim"
+response = "Set to the takeoff position"
+note = "Otherwise the TRIM alert is generated. The trim indicator panel shows tab positions."
+source = "manual p.66, p.159"
+
+[[items]]
+challenge = "Wing flaps"
+response = "Set for takeoff"
+note = "Flap position is shown on the flap indicator as a percent of maximum extension."
+source = "manual p.61, p.67"
+
+[[items]]
+challenge = "Parking brake"
+response = "Released"
+source = "manual p.40"

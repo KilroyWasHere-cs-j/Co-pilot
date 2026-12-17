@@ -179,10 +179,20 @@ default). Turn all callouts off with `callouts.toml: enabled = false`, or for on
 
 | Name | Notes |
 |---|---|
+| `Electrical Power-Up` | Battery, ground power, generators. Verbal. |
+| `APU Start` | APU start sequence, power source and bleed. Verbal. |
 | `Engine Start 1` ... `Engine Start 4` | Per-engine start. Auto-checks the nacelle valve and the RUN position. |
+| `Before Takeoff` | Minimal. Auto-checks all four engine switches in RUN. |
 | `Before Landing` | Gear lever and landing lights are auto-checked; flaps is verbal. |
+| `Engine Shutdown` | Auto-checks each engine switch in STOP, then the APU. |
+| `Engine Fire 1` ... `Engine Fire 4` | What each fire handle action does, per the manual. **Not** a verified emergency procedure. |
+| `Airdrop Setup` | CARP data entry on the CNI-MU (INIT pages 1-5). Verbal. |
+| `Airdrop Run` | Ramp and door, computer drop, CARP deviation limits, release and red light. Verbal. |
 
-All are marked **DRAFT**. To add or change checklists, see the *Checklist file format* section of
+All are marked **DRAFT**. To add or change checklists, see the *Checklist file format* section of Each item cites the manual page it came from, and the
+manual itself contains no checklists, so treat them as study aids, not official procedures.
+
+**Ideas not built yet** are collected in [WISHLIST.md](WISHLIST.md).
 [TECHNICAL.md](TECHNICAL.md) - it's a short text file per checklist, no programming needed.
 
 ---

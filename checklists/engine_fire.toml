@@ -1,0 +1,37 @@
+# ENGINE FIRE / FAILURE, one checklist per engine. Draft describing only what the manual says each
+# action DOES (fire handle p.86, ACAWS p.157). It is NOT a verified emergency procedure: do not
+# treat it as a memory-item list. Expands to "Engine Fire 1".."Engine Fire 4".
+name = "Engine Fire"
+variants = ["1", "2", "3", "4"]
+draft = true
+description = "Fire on engine {n}: fire handle actions as described in the manual. Draft; not an official emergency procedure."
+
+[[items]]
+challenge = "Aircraft control"
+response = "Maintain aircraft control"
+note = "The ACAWS engine failure alert's crew action."
+source = "manual p.157"
+
+[[items]]
+challenge = "Fire handle {n}"
+response = "Lit red: confirm it is engine {n}"
+note = "The handle of the engine with detected fire illuminates red and stays lit until the fire is out."
+source = "manual p.85-86"
+
+[[items]]
+challenge = "Fire handle {n}"
+response = "PULL"
+note = "Closes nacelle shutoff, oil, fuel and hydraulic firewall valves; commands FADEC to feather and shut down; runs the auxiliary feather pump for 20 seconds; positions the extinguishing agent valves to this engine."
+source = "manual p.86"
+
+[[items]]
+challenge = "Fire handle {n}"
+response = "Twist to DISCH 1 if the fire persists"
+note = "Punctures fire bottle 1 and sends agent to the nacelle."
+source = "manual p.86"
+
+[[items]]
+challenge = "Fire handle {n}"
+response = "Twist to DISCH 2 if the fire still persists"
+note = "Punctures fire bottle 2. Pulling several handles in quick succession can cause a FIRE EXT FAILURE alert; cycle the handle for the desired engine to reset."
+source = "manual p.86"

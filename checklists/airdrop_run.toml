@@ -1,0 +1,40 @@
+# AIRDROP RUN (aircraft side). Draft from manual p.49-50 (Aerial Delivery Panel) and p.294-295 (CARP
+# steering and monitoring). Verbal only for now.
+name = "Airdrop Run"
+draft = true
+description = "Ramp, lights and CARP monitoring for an airdrop run. Draft from the manual; not an official procedure."
+
+[[items]]
+challenge = "Ramp and door"
+response = "RAMP/DOOR switch OPEN; FULL light on"
+note = "Needs the weight-on-wheels switch in air and the airplane not pressurized above 0.2 inHg; holding OPEN for more than 8 seconds overrides the pressure condition. FULL means door locked open and ramp in the ADS position (61 percent, level with the floor)."
+source = "manual p.49"
+
+[[items]]
+challenge = "Computer drop switch"
+response = "AUTO, if you want the lights set automatically"
+note = "In AUTO, the JUMP light is selected at green light and the CAUTION light at red light."
+source = "manual p.295"
+
+[[items]]
+challenge = "Altitude and track"
+response = "Within 200 feet of drop altitude and within 164 yards crosstrack by 30 seconds out"
+note = "If CARP VERT or CARP XTRK shows, the JUMP light will NOT be selected automatically."
+source = "manual p.295"
+
+[[items]]
+challenge = "Release cue"
+response = "Watch the cue rise on the steering line; green light at the top"
+note = "It starts ticking up 10 seconds before the release point."
+source = "manual p.294"
+
+[[items]]
+challenge = "Red light"
+response = "Confirm the load is clear; CAUTION light at red light"
+note = "Red light marks the end of the drop zone."
+source = "manual p.295"
+
+[[items]]
+challenge = "Ramp and door"
+response = "RAMP/DOOR switch CLOSE"
+source = "manual p.49"

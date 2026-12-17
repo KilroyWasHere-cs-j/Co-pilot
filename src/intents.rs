@@ -106,14 +106,22 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
 
 /// Finds which checklist the utterance refers to.
 fn match_checklist(words: &[String], names: &[String]) -> Option<Intent> {
+    // Drop the command verb and filler so they can't be mistaken for part of a name:
+    // in "run the airdrop setup checklist" the leading "run" must not match "Airdrop Run".
+    let mut words: Vec<String> = words.to_vec();
+    if matches!(words.first().map(String::as_str), Some("run" | "begin" | "start" | "do")) {
+        words.remove(0);
+    }
+    words.retain(|w| !matches!(w.as_str(), "the" | "a" | "checklist" | "please"));
+    let words = words.as_slice();
     let said_digits: Vec<&String> = words.iter().filter(|x| x.chars().all(|c| c.is_ascii_digit())).collect();
 
     // Candidates: every NON-digit word of the checklist name appears in the utterance.
     let mut cands: Vec<&String> = names
         .iter()
         .filter(|n| {
-            n.to_lowercase()
-                .split_whitespace()
+            normalize(n)
+                .iter()
                 .filter(|p| !p.chars().all(|c| c.is_ascii_digit()))
                 .all(|p| words.iter().any(|x| x == p))
         })
@@ -124,7 +132,7 @@ fn match_checklist(words: &[String], names: &[String]) -> Option<Intent> {
         let narrowed: Vec<&String> = cands
             .iter()
             .copied()
-            .filter(|n| n.to_lowercase().split_whitespace().any(|p| said_digits.iter().any(|d| d.as_str() == p)))
+            .filter(|n| normalize(n).iter().any(|p| said_digits.iter().any(|d| d.as_str() == p)))
             .collect();
         if !narrowed.is_empty() {
             cands = narrowed;
@@ -156,6 +164,18 @@ mod tests {
         assert_eq!(parse("Run the before landing checklist.", &idle()), Some(Intent::Start("Before Landing".into())));
         assert_eq!(parse("run engine start three checklist", &idle()), Some(Intent::Start("Engine Start 3".into())));
         assert_eq!(parse("Run the engine start 2 checklist", &idle()), Some(Intent::Start("Engine Start 2".into())));
+    }
+
+    #[test]
+    fn new_checklists_are_reachable_by_voice() {
+        let r = idle();
+        assert_eq!(parse("run the electrical power up checklist", &r), Some(Intent::Start("Electrical Power-Up".into())));
+        assert_eq!(parse("run the airdrop setup checklist", &r), Some(Intent::Start("Airdrop Setup".into())));
+        assert_eq!(parse("run the airdrop run checklist", &r), Some(Intent::Start("Airdrop Run".into())));
+        assert_eq!(parse("run the APU start checklist", &r), Some(Intent::Start("APU Start".into())));
+        assert_eq!(parse("run the engine shutdown checklist", &r), Some(Intent::Start("Engine Shutdown".into())));
+        assert_eq!(parse("engine fire two checklist", &r), Some(Intent::Start("Engine Fire 2".into())));
+        assert_eq!(parse("run the before takeoff checklist", &r), Some(Intent::Start("Before Takeoff".into())));
     }
 
     #[test]

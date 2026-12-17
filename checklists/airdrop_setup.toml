@@ -1,0 +1,62 @@
+# AIRDROP (CARP) SETUP on the CNI-MU. Draft from manual p.292-296. Verbal only: it is a data-entry
+# checklist, so nothing here can be verified from cockpit switches.
+name = "Airdrop Setup"
+draft = true
+description = "Define a CARP airdrop on the CNI-MU. Draft from the manual (CNI-MU, CARP); not an official procedure."
+
+[[items]]
+challenge = "CARP INIT 1/5: Point of Impact"
+response = "Enter the PI (identifier, place/bearing/distance, or MGRS)"
+note = "Reached via MISSIONS, or via the MFP prompt on a WAYPOINT DATA page to tie the drop into the flight plan."
+source = "manual p.292, p.296"
+
+[[items]]
+challenge = "CARP INIT 1/5: Run-in course and points"
+response = "Set run-in course, turn point, slow down and drop zone escape distances"
+note = "CARP predictions assume 90 knots per minute deceleration after the slow down point."
+source = "manual p.292-293"
+
+[[items]]
+challenge = "CARP INIT 1/5: Drop zone size"
+response = "Enter LE-TE (drop zone length) and LE-PI, in yards"
+source = "manual p.292-293"
+
+[[items]]
+challenge = "CARP INIT 2/5: Load"
+response = "Select load type (PER, CDS, HE or BDL-OTH), stages and parachutes"
+note = "Loads other than PER also need the FUS STA of the first element; CDS and HE choose a release system, Towplate or Extraction Chute."
+source = "manual p.298-299"
+
+[[items]]
+challenge = "CARP INIT 2/5: Airdrop speed"
+response = "Confirm calibrated airspeed for the drop"
+note = "Defaults to 140 knots, or 130 for personnel."
+source = "manual p.298"
+
+[[items]]
+challenge = "CARP INIT 2/5: After the drop"
+response = "Choose ESC, L or R"
+note = "ESC sequences the next waypoint. L or R draws a racetrack from the escape point back to the turn point for repeat passes."
+source = "manual p.293, p.298"
+
+[[items]]
+challenge = "CARP INIT 3/5: Weather"
+response = "Enter altitude and surface winds, temperatures and altimeter"
+note = "These values move the release point directly."
+source = "manual p.295"
+
+[[items]]
+challenge = "CARP INIT 4/5: Vertical profile"
+response = "Enter PI and drop zone elevation, obstruction elevation and required clearance"
+note = "Minimum drop height is the sum of obstruction elevation and required clearance, or of drop zone elevation and minimum drop height; the higher one wins if all are entered."
+source = "manual p.293"
+
+[[items]]
+challenge = "CARP INIT 5/5: Ballistics"
+response = "Review parachute type (G-12D or G-12E) and computed values"
+source = "manual p.294"
+
+[[items]]
+challenge = "CARP PROG"
+response = "Check green light timing and sensed winds"
+source = "manual p.292"

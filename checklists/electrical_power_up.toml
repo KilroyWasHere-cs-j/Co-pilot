@@ -1,0 +1,42 @@
+# ELECTRICAL POWER-UP (cold and dark to powered). Draft built from manual p.69-72.
+# Format reference: docs/TECHNICAL.md. Mostly verbal: battery/generator switch polarity
+# (which arg value means ON) is not yet calibrated, so those aren't auto-checked.
+name = "Electrical Power-Up"
+draft = true
+description = "Bring up battery and ground power. Draft from the DCS C-130J manual (Electrical); not an official procedure."
+
+[[items]]
+challenge = "Battery switch"
+response = "ON"
+note = "Closes both battery relays. If a battery falls below 18 volts its relay opens automatically to protect it."
+source = "manual p.69, p.72"
+
+[[items]]
+challenge = "Battery voltages"
+response = "Check AV and UTIL with the battery test switch; each above 18 volts"
+note = "The test switch is spring-loaded to center; the DC VOLTS indicator shows the selected battery."
+source = "manual p.69, p.72"
+
+[[items]]
+challenge = "Ground power"
+response = "Request Ground Electric Power from the communications menu"
+note = "Needed to supply AC power when engines and APU are not running."
+source = "manual p.70"
+
+[[items]]
+challenge = "External power indicator"
+response = "White (external power available)"
+note = "Black means no external power is connected."
+source = "manual p.71"
+
+[[items]]
+challenge = "External power / APU switch"
+response = "EXT PWR"
+note = "A two-second holding relay prevents a power interruption when switching sources."
+source = "manual p.71"
+
+[[items]]
+challenge = "Generator switches"
+response = "ON; green OFF/RESET lights out"
+note = "A generator is only connected to the buses when its switch is ON and its output is in tolerance."
+source = "manual p.69, p.71"

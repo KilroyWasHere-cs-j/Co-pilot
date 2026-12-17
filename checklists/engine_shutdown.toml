@@ -1,0 +1,36 @@
+# ENGINE SHUTDOWN. Draft from manual p.79 (engine control switch) and p.84 (APU switch).
+# Engine control switch STOP = 0.0 (from the module's input bindings). STOP shuts off fuel,
+# de-energizes the main tank boost pump, and closes the nacelle shutoff valve.
+name = "Engine Shutdown"
+draft = true
+description = "Shut down all four engines and the APU. Draft from the manual; not an official procedure."
+
+[[items]]
+challenge = "Engine 1 control switch"
+response = "STOP"
+auto = [{ key = "cockpit.eng1", op = "==", value = 0.0 }]
+source = "manual p.79"
+
+[[items]]
+challenge = "Engine 2 control switch"
+response = "STOP"
+auto = [{ key = "cockpit.eng2", op = "==", value = 0.0 }]
+source = "manual p.79"
+
+[[items]]
+challenge = "Engine 3 control switch"
+response = "STOP"
+auto = [{ key = "cockpit.eng3", op = "==", value = 0.0 }]
+source = "manual p.79"
+
+[[items]]
+challenge = "Engine 4 control switch"
+response = "STOP"
+auto = [{ key = "cockpit.eng4", op = "==", value = 0.0 }]
+source = "manual p.79"
+
+[[items]]
+challenge = "APU control switch"
+response = "STOP, if the APU is running"
+note = "STOP closes the APU fuel shutoff valve; the intake door stays open until about 18 percent RPM."
+source = "manual p.83-84"

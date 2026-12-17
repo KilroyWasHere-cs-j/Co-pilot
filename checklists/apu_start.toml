@@ -1,0 +1,47 @@
+# APU START. Draft built from manual p.71, p.83-84, p.96.
+# APU bleed is not auto-checked: its cockpit argument (355) may be a momentary push button,
+# so its value may not mirror the valve state. Calibrate with `cargo run -- watch` first.
+name = "APU Start"
+draft = true
+description = "Start the auxiliary power unit and select it as the power source. Draft from the manual (Powerplant, Electrical, Bleed Air); not an official procedure."
+
+[[items]]
+challenge = "Battery switch"
+response = "ON"
+source = "manual p.72"
+
+[[items]]
+challenge = "APU fire handle"
+response = "Pushed in (normal)"
+note = "A pulled handle closes the APU fuel shutoff valve and the inlet door."
+source = "manual p.84"
+
+[[items]]
+challenge = "APU control switch"
+response = "RUN"
+note = "Opens the air intake door: 35 degrees on the ground. The APU RPM display shows dashes while the door is moving."
+source = "manual p.83-84"
+
+[[items]]
+challenge = "APU control switch"
+response = "START, then release; it springs back to RUN"
+note = "The green start light comes on and the starter stays engaged until about 50 percent RPM."
+source = "manual p.84"
+
+[[items]]
+challenge = "APU RPM"
+response = "Stabilized at 100 to 101 percent"
+note = "The governor holds this RPM. Above 110 percent the fuel shutoff closes and the APU shuts down."
+source = "manual p.83"
+
+[[items]]
+challenge = "External power / APU switch"
+response = "APU"
+note = "If the APU generator is the only AC source it powers the essential and main AC buses."
+source = "manual p.71"
+
+[[items]]
+challenge = "APU bleed air switch"
+response = "ON; green OPEN light on"
+note = "The valve cannot open below 95 percent APU RPM, and closes automatically if RPM drops below 95."
+source = "manual p.96"
