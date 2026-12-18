@@ -29,6 +29,10 @@
 -- performClickableAction from the export environment. See docs/TECHNICAL.md section 12.
 -- =============================================================================
 
+-- LuaSocket ships with DCS but is only on the search path once some script adds it; add it ourselves so
+-- we do not depend on another export script having run first.
+package.path  = package.path  .. ";.\\LuaSocket\\?.lua"
+package.cpath = package.cpath .. ";.\\LuaSocket\\?.dll"
 local socket = require("socket")
 
 -- OUT socket. UDP is "fire and forget": if the co-pilot isn't running, packets are
