@@ -120,8 +120,8 @@ fn parse_commands(text: &str) -> HashMap<String, u32> {
                 base = origin + v * 1000;
                 offset = base;
             }
-        } else if let Some(name) = l.strip_suffix('=').map(str::trim) {
-            // "P_CNI =" starts a table (the "{" is on the next line in this file).
+        } else if let Some(name) = l.strip_suffix('{').map(str::trim_end).unwrap_or(l).strip_suffix('=').map(str::trim) {
+            // "NAME =" or "NAME = {" starts a table; the module writes both.
             if !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
                 table = Some(name.to_string());
             }

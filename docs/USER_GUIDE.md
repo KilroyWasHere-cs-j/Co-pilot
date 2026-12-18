@@ -214,6 +214,10 @@ manual itself contains no checklists, so treat them as study aids, not official 
 - The AI brain cannot press anything; only these exact phrases do. If you ask it what is on the CNI, it reads the
   screen text.
 
+**Switches.** Start with "click" (or "flip") and the control's name: "click parking brake on", "click landing
+lights off", "click generator 2 on". The names are the ones in DCS's own Controls list for the C-130J. If what you
+say fits several different controls, it lists them and presses nothing. Not yet tried in the sim.
+
 **Gauges.** APU RPM/EGT, fuel, hydraulic pressure and the other overhead digital readouts are read from the
 cockpit, so the APU Start checklist can verify RPM itself. Engine NG/NP/MGT are **not** readable yet (they come
 back as zero), so engine items are confirmed by voice.
@@ -226,7 +230,7 @@ back as zero), so engine items are confirmed by voice.
   Run `cargo run -- watch`, flip those switches in the cockpit, and compare the printed values with
   the ones in `checklists/*.toml`.
 - **Partly tested in DCS.** Switches, position, overhead gauges and CNI screen reading worked in a first
-  session. Engine values, mission-route navigation and "CNI direct to" did not. CNI key presses are untried. After installing the updated Lua, run `cargo run -- dump` in
+  session. Engine values, mission-route navigation and "CNI direct to" did not. CNI key presses, "click" and the new "CNI direct to" are untried. After installing the updated Lua, run `cargo run -- dump` in
   the cockpit: it prints the CNI screen text, gauge and engine values. If the values look wrong, that output is
   what's needed to fix the parsing.
 - **Navigation follows the mission route** when the sim provides one. Without it (seen on a multiplayer server),

@@ -30,6 +30,7 @@ mod callouts;
 mod checklist;
 mod cli_brain;
 mod cni;
+mod controls;
 mod derive;
 mod intents;
 mod knowledge;

@@ -10,6 +10,7 @@
 --       digital gauges) via list_indication()   -- which indicators is chosen by the co-pilot
 --   IN  (co-pilot -> DCS, UDP 127.0.0.1:7778, plain text lines):
 --       press <device> <command>   press and release one cockpit button (queued, paced)
+--       act <device> <command> <value> [<release command> <value>]   set a switch, or press with a value
 --       ind <id,id,...>            which indicator ids to read back
 --
 -- INSTALL
@@ -84,8 +85,8 @@ local last_route = -10                      -- ... of the last route read
 
 -- Co-pilot-controlled state
 local watch_ids = {}                        -- indicator ids to read (set by the "ind" command)
-local queue = {}                            -- pending button presses {dev, cmd}
-local active = nil                          -- the press currently held down {dev, cmd, t}
+local queue = {}                            -- pending actions {dev, cmd, value, release cmd, release value}
+local active = nil                          -- the action currently held {dev, ucmd, uval, t}
 local gap_until = 0                         -- earliest sim time the next press may start
 local PRESS_TIME = 0.08                     -- seconds a key is held
 local PRESS_GAP = 0.08                      -- seconds between keys
@@ -112,7 +113,13 @@ end
 local function handle_line(line)
   local d, c = line:match("^press%s+(%d+)%s+(%d+)")
   if d then
-    if #queue < 200 then queue[#queue + 1] = {tonumber(d), tonumber(c)} end   -- cap: never grow without bound
+    if #queue < 200 then queue[#queue + 1] = {tonumber(d), tonumber(c), 1, tonumber(c), 0} end   -- cap: never grow without bound
+    return
+  end
+  local ad, ac, av, rest = line:match("^act%s+(%d+)%s+(%d+)%s+(-?[%d%.]+)(.*)$")
+  if ad then
+    local uc, uv = rest:match("^%s+(%d+)%s+(-?[%d%.]+)")     -- absent for switches that stay put
+    if #queue < 200 then queue[#queue + 1] = {tonumber(ad), tonumber(ac), tonumber(av), tonumber(uc), tonumber(uv)} end
     return
   end
   local ids = line:match("^ind%s+([%d,]+)")
@@ -137,14 +144,14 @@ end
 local function run_queue(t)
   if active then
     if t - active.t >= PRESS_TIME then
-      perform(active.dev, active.cmd, 0)             -- release
+      if active.ucmd then perform(active.dev, active.ucmd, active.uval) end   -- release
       active = nil
       gap_until = t + PRESS_GAP
     end
   elseif #queue > 0 and t >= gap_until then
     local k = table.remove(queue, 1)
-    perform(k[1], k[2], 1)                           -- press
-    active = {dev = k[1], cmd = k[2], t = t}
+    perform(k[1], k[2], k[3])                        -- press / set
+    active = {dev = k[1], ucmd = k[4], uval = k[5], t = t}
   end
 end
 

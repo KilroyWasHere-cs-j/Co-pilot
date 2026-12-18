@@ -38,6 +38,8 @@ pub enum Intent {
     Cni(Vec<String>),
     /// "CNI direct to <ident>": DIR key, type the identifier, then select the DIRECT TO line.
     CniDirect(String),
+    /// "click <control name>": operate a cockpit switch.
+    Click(String),
 }
 
 /// Lowercase, strip punctuation, turn number words into digits ("three" -> "3").
@@ -75,6 +77,11 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
     // Requiring the word keeps ordinary speech from ever pressing keys.
     if has("cni") || has("cnimu") {
         return parse_cni(&w);
+    }
+
+    // ---- Cockpit switches: only when the utterance STARTS with a click word ----
+    if matches!(w[0].as_str(), "click" | "flip") {
+        return Some(Intent::Click(w[1..].join(" ")));
     }
 
     // ---- Commands that only make sense while a checklist is running ----------
@@ -284,6 +291,8 @@ mod tests {
         assert_eq!(parse("what heading to the next waypoint", &r), Some(Intent::Nav(Question::Bearing)));
         assert_eq!(parse("what is my ground speed", &r), Some(Intent::Nav(Question::GroundSpeed)));
         assert_eq!(parse("which waypoint is next", &r), Some(Intent::Nav(Question::NextWaypoint)));
+        assert_eq!(parse("Click the parking brake on.", &r), Some(Intent::Click("the parking brake on".into())));
+        assert_eq!(parse("how do I click the parking brake", &r), None);
         // Not navigation: ordinary questions pass through to the AI.
         assert_eq!(parse("how far can the aircraft fly on one tank", &r), None);
     }

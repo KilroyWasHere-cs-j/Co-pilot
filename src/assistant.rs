@@ -78,6 +78,10 @@ impl Assistant {
             Intent::Nav(q) => nav::answer(q, &snap),
             Intent::Cni(keys) => self.press(&keys),
             Intent::CniDirect(ident) => self.cni_direct(&ident).await,
+            Intent::Click(what) => match &self.cni {
+                Some(link) => link.click(&what),
+                None => "I can't work the switches: I couldn't read the module files.".into(),
+            },
             checklist_intent => self.run_checklist_intent(checklist_intent, &snap),
         }
     }
@@ -110,8 +114,9 @@ impl Assistant {
         }
     }
 
-    /// "CNI direct to <ident>": press DIR, find the DIRECT TO line on the screen, type the
-    /// identifier, select that line. It never presses EXEC: the pilot confirms that explicitly.
+    /// "CNI direct to <ident>": press DIR, type the identifier, press the DIRECT TO line key. It never
+    /// presses EXEC: the pilot confirms that explicitly. The screen is checked first, so nothing is
+    /// typed if DIR didn't take or the scratchpad already holds text.
     async fn cni_direct(&mut self, ident: &str) -> String {
         let Some(link) = self.cni.clone() else { return "CNI control isn't available: I couldn't read the module files.".into() };
         let keys = match cni::text_to_keys(ident) {
@@ -121,25 +126,27 @@ impl Assistant {
         if let Err(e) = link.press(&["DIR".into()]) {
             return format!("Couldn't press DIR: {e}");
         }
-        // Give the screen time to change, then look for the DIRECT TO line.
-        tokio::time::sleep(Duration::from_millis(700)).await;
-        let lsk = {
-            let st = self.state.read().unwrap();
-            let blocks: Vec<String> = st["cni"]["blocks"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
-            cni::lsk_for(&blocks, "DIRECT TO")
-        };
-        if let Err(e) = link.press(&keys) {
-            return format!("Couldn't type the identifier: {e}");
+        // Give the screen time to change and be read back (indicators arrive every 0.5 s).
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let blocks = self.cni_blocks();
+        if !blocks.iter().any(|b| b.contains("DIRECT TO")) {
+            return "I pressed DIR but don't see a DIRECT TO line, so I haven't typed anything.".into();
         }
-        match lsk {
-            Some(lsk) => {
-                // Wait for the typing (each key takes ~0.16 s in the Lua queue) before selecting the line.
-                tokio::time::sleep(Duration::from_millis(300 + 170 * keys.len() as u64)).await;
-                let _ = link.press(&[lsk.clone()]);
-                format!("Direct to {ident} entered on {lsk}. Say CNI execute to confirm.")
-            }
-            None => format!("Pressed direct and typed {ident}. I can't tell which line key is DIRECT TO, so select it yourself, then say CNI execute."),
+        // An empty scratchpad is the last element and shows only its name.
+        if blocks.last().is_some_and(|b| b != "cni_scratchpad") {
+            return "The scratchpad isn't empty. Clear it, then say that again.".into();
         }
+        let mut all = keys.clone();
+        all.push(cni::DIRECT_TO_KEY.into());
+        match link.press(&all) {
+            Ok(()) => format!("Direct to {ident} entered. Check it, then say CNI execute."),
+            Err(e) => format!("Couldn't type the identifier: {e}"),
+        }
+    }
+
+    fn cni_blocks(&self) -> Vec<String> {
+        let st = self.state.read().unwrap();
+        st["cni"]["blocks"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
     }
 }
 

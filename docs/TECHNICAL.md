@@ -390,19 +390,21 @@ entered in the CNI-MU. Callouts at the distances in `callouts.toml [navigation]`
   time via `GetDevice(dev):performClickableAction(cmd, value)` (with a fallback call form).
 * Presses come **only** from rule-matched pilot phrases beginning "CNI" (`intents::parse_cni`). The AI brains can't
   press anything. EXEC is always its own explicit command.
-* "CNI direct to X": DIR, wait 0.7 s, read the screen, find the line labelled DIRECT TO (`lsk_for`, which refuses
-  unless the screen splits into exactly 29 blocks), type X, press that line key, and tell the pilot to say
-  "CNI execute".
+* "CNI direct to X": DIR, wait 1.2 s, check the screen shows DIRECT TO and the scratchpad is empty, type X, press
+  L6 (`DIRECT_TO_KEY`, from the module's `pages/dir_intc.lua`).
+* "click <name>" (`controls.rs`): names, devices, commands and values come from the module's
+  `Input/C-130J/keyboard/default.lua`; sent as `act <dev> <cmd> <value> [<release cmd> <value>]`. Only utterances
+  starting with "click" or "flip" reach it, and unclear names press nothing.
 * `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
 
 ### First live session (startup to taxi)
 Worked: telemetry, switch positions, position, CNI screen text, overhead gauges (once the indicator parser
 stopped counting a commented-out entry). Failed: engine parameters (all 0), mission route (none received),
-and the CNI pages do not split into 29 blocks, so `lsk_for` refuses and "CNI direct to" stops after typing.
+and the CNI pages do not split into 29 blocks, so the first "CNI direct to" stopped after typing (since replaced by the fixed L6 key).
 
 ### Unverified: check first in a live sim
 1. `list_indication` output format (block layout; first-number extraction for gauges).
 2. `performClickableAction` working from the export environment, and the key pacing.
 3. `LoGetRoute` field names (the Lua accepts a few shapes).
 4. Engine parameter names and scale (watch `dump` while starting an engine).
-5. The DIRECT TO page layout assumed by `lsk_for`.
+5. "CNI direct to" and "click" in the live sim.

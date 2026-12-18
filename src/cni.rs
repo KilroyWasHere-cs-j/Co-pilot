@@ -11,13 +11,14 @@
 //!
 //! # Reading the screen
 //! The screen text comes back inside the normal telemetry as raw `list_indication` output. Parsing
-//! it is best-effort and UNVERIFIED against a live sim: see [`blocks`] and [`lsk_for`].
+//! it is best-effort and UNVERIFIED against a live sim: see [`blocks`] and [`DIRECT_TO_KEY`].
 
 use std::net::UdpSocket;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 
+use crate::controls::{self, Control, Match};
 use crate::module_map::ModuleMap;
 
 /// Where the Lua listens for commands. Must match `lua/copilot_export.lua`.
@@ -82,6 +83,8 @@ pub fn text_to_keys(text: &str) -> Result<Vec<String>> {
 pub struct CniLink {
     map: Arc<ModuleMap>,
     sock: UdpSocket,
+    /// Everything "click ..." can operate (empty if the bindings file can't be read).
+    controls: Vec<Control>,
 }
 
 impl CniLink {
@@ -93,7 +96,8 @@ impl CniLink {
     pub fn with_addr(map: Arc<ModuleMap>, addr: &str) -> Result<Self> {
         let sock = UdpSocket::bind("127.0.0.1:0").context("binding command socket")?;
         sock.connect(addr)?;
-        Ok(Self { map, sock })
+        let controls = controls::load(&map);
+        Ok(Self { map, sock, controls })
     }
 
     /// (device id, command id) for a key, or an error naming what's missing.
@@ -121,12 +125,33 @@ impl CniLink {
         Ok(())
     }
 
+    /// "click parking brake on": operates the matching control(s) and says what was sent.
+    pub fn click(&self, phrase: &str) -> String {
+        match controls::find(&self.controls, phrase) {
+            Match::Press(found) => {
+                let wire: String = found.iter().map(|c| act_line(c)).collect();
+                if let Err(e) = self.sock.send(wire.as_bytes()) {
+                    return format!("Couldn't send that: {e}");
+                }
+                format!("Clicked {}.", found.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "))
+            }
+            Match::Ambiguous(names) => format!("Which one? {}.", names.join(", ")),
+            Match::Unknown => format!("I don't know a control called {phrase}."),
+        }
+    }
+
     /// Tells the Lua which indicator ids to read back (CNI screen + gauges).
     pub fn watch(&self, ids: &[usize]) -> Result<()> {
         let list: Vec<String> = ids.iter().map(|i| i.to_string()).collect();
         self.sock.send(format!("ind {}\n", list.join(",")).as_bytes())?;
         Ok(())
     }
+}
+
+/// Wire line for one control: "act <dev> <cmd> <value> [<release cmd> <release value>]".
+fn act_line(c: &Control) -> String {
+    let release = c.release.map_or(String::new(), |(cmd, v)| format!(" {cmd} {v}"));
+    format!("act {} {} {}{release}\n", c.device, c.command, c.value)
 }
 
 /// Splits raw `list_indication` output into one entry per on-screen element.
@@ -148,31 +173,9 @@ pub fn blocks(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// Finds which line-select key sits next to the screen text containing `label`.
-///
-/// The CNI indicator creates its text elements in a fixed order (indicator.lua): title, page number,
-/// sub-title, then for each of 13 slots i=0..12 a main line then a sub line. Slots 0-6 are the left
-/// column (L1-L6 plus one extra), 7-12 the right (R1-R6). If every element is present we can map
-/// block position -> slot. If some blank elements were omitted by DCS the positions are unreliable,
-/// so we refuse (`None`) rather than guess. UNVERIFIED against a live sim.
-pub fn lsk_for(blocks: &[String], label: &str) -> Option<String> {
-    const FULL: usize = 3 + 13 * 2;
-    if blocks.len() != FULL {
-        return None;
-    }
-    let want = label.to_uppercase();
-    for slot in 0..13 {
-        let main = &blocks[3 + slot * 2];
-        if main.to_uppercase().contains(&want) {
-            return match slot {
-                0..=5 => Some(format!("L{}", slot + 1)),
-                7..=12 => Some(format!("R{}", slot - 6)),
-                _ => None,
-            };
-        }
-    }
-    None
-}
+/// Line key beside "DIRECT TO": the page file (CNI_MU/pages/dir_intc.lua) prints the label on line 11
+/// and its entry boxes on line 12, which is the bottom left key.
+pub const DIRECT_TO_KEY: &str = "L6";
 
 #[cfg(test)]
 mod tests {
@@ -193,6 +196,14 @@ mod tests {
     }
 
     #[test]
+    fn clicks_become_act_lines() {
+        let mut c = Control { name: "X".into(), device: 7, command: 3002, value: -1.0, release: None };
+        assert_eq!(act_line(&c), "act 7 3002 -1\n");
+        c.release = Some((3002, 0.0));
+        assert_eq!(act_line(&c), "act 7 3002 -1 3002 0\n");
+    }
+
+    #[test]
     fn typing_text_becomes_key_names() {
         assert_eq!(text_to_keys("ksea 1").unwrap(), ["K", "S", "E", "A", "SPACE", "1"]);
         assert!(text_to_keys("a-b").is_err());
@@ -210,17 +221,8 @@ mod tests {
     }
 
     #[test]
-    fn indication_blocks_and_lsk_mapping() {
+    fn indication_blocks_split() {
         let raw = "-----------------------------------------\nGUID1\nNAV\n-----------------------------------------\nGUID2\n1/3\n";
         assert_eq!(blocks(raw), ["NAV", "1/3"]);
-
-        // A complete 29-element screen with "DIRECT TO" in slot 4 (left) and "INTC TO LEG" in slot 8 (right).
-        let mut b = vec![String::from("x"); 3 + 26];
-        b[3 + 4 * 2] = "DIRECT TO".into();
-        b[3 + 8 * 2] = "INTC TO LEG".into();
-        assert_eq!(lsk_for(&b, "direct to").as_deref(), Some("L5"));
-        assert_eq!(lsk_for(&b, "intc to leg").as_deref(), Some("R2"));
-        // Incomplete screens are refused rather than guessed.
-        assert_eq!(lsk_for(&b[..10], "direct to"), None);
     }
 }
