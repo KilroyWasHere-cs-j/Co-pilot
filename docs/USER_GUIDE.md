@@ -218,6 +218,14 @@ manual itself contains no checklists, so treat them as study aids, not official 
 lights off", "click generator 2 on". The names are the ones in DCS's own Controls list for the C-130J. If what you
 say fits several different controls, it lists them and presses nothing. Not yet tried in the sim.
 
+You can also just talk: "taxi lights on please", or, with the AI available, "turn them off again". The AI can
+only operate switches by their exact names and is told to do so only when you ask for a change. The reply starts
+or ends with "Clicked ..." naming what was sent; it does not confirm the switch moved.
+
+You can also just talk: "taxi lights on please", or, with the AI available, "turn them off again". The AI can
+only operate switches by their exact names and is told to do so only when you ask for a change. The reply starts
+or ends with "Clicked ..." naming what was sent; it does not confirm the switch moved.
+
 **Gauges.** APU RPM/EGT, fuel, hydraulic pressure and the other overhead digital readouts are read from the
 cockpit, so the APU Start checklist can verify RPM itself. Engine NG/NP/MGT are **not** readable yet (they come
 back as zero), so engine items are confirmed by voice.

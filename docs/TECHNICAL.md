@@ -395,6 +395,10 @@ entered in the CNI-MU. Callouts at the distances in `callouts.toml [navigation]`
 * "click <name>" (`controls.rs`): names, devices, commands and values come from the module's
   `Input/C-130J/keyboard/default.lua`; sent as `act <dev> <cmd> <value> [<release cmd> <value>]`. Only utterances
   starting with "click" or "flip" reach it, and unclear names press nothing.
+* Switch requests from the AI: the CLI prompt lists all control names; `DO: <name>` lines in the reply are
+  executed by `assistant.rs` (exact names only, at most four). The API backend cannot operate switches.
+* Switch requests from the AI: the CLI prompt lists all control names; `DO: <name>` lines in the reply are
+  executed by `assistant.rs` (exact names only, at most four). The API backend cannot operate switches.
 * `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
 
 ### First live session (startup to taxi)

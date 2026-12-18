@@ -10,8 +10,8 @@
 //!
 //! Voice mode and text mode both call [`Assistant::ask`] and don't care which path answered.
 //!
-//! Note the safety design: the AI brain can only *talk*. Everything that changes anything in the
-//! sim (checklist steps, CNI key presses) is triggered by explicit, rule-matched pilot commands.
+//! Safety design: checklist steps and CNI keys are only triggered by rule-matched pilot commands. The CLI
+//! brain may additionally ask for switches (`DO:` lines), limited to exact names from the module's bindings.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -54,7 +54,10 @@ pub struct Assistant {
 }
 
 impl Assistant {
-    pub fn new(brain: Brain, checklists: Arc<Mutex<Runner>>, state: SharedState, cni: Option<Arc<CniLink>>) -> Self {
+    pub fn new(mut brain: Brain, checklists: Arc<Mutex<Runner>>, state: SharedState, cni: Option<Arc<CniLink>>) -> Self {
+        if let (Brain::Cli(b), Some(link)) = (&mut brain, &cni) {
+            b.controls = link.control_names().join("\n");
+        }
         Self { brain, checklists, state, cni }
     }
 
@@ -66,10 +69,50 @@ impl Assistant {
             let ck = self.checklists.lock().unwrap();
             intents::parse(text, &ck)
         };
+        // A switch command in looser words: "taxi lights on please", "can you turn them off".
+        let intent = intent.or_else(|| {
+            let plain = strip_politeness(text);
+            let ck = self.checklists.lock().unwrap();
+            match intents::parse(&plain, &ck) {
+                Some(i @ Intent::Click(_)) => Some(i),
+                _ => (plain.contains(' ') && self.knows(&plain)).then(|| Intent::Click(plain)),
+            }
+        });
         match intent {
-            Some(i) => Ok(self.run_intent(i).await),
-            None => self.brain.ask(text).await,
+            // A switch phrase that matches nothing ("turn them off") needs the AI's sense of context.
+            Some(Intent::Click(what)) if !self.knows(&what) && matches!(self.brain, Brain::Cli(_)) => self.ask_brain(text).await,
+            Some(i) => {
+                let switch = matches!(i, Intent::Click(_));
+                let reply = self.run_intent(i).await;
+                if let (true, Brain::Cli(b)) = (switch, &mut self.brain) {
+                    b.note(text, &reply);
+                }
+                Ok(reply)
+            }
+            None => self.ask_brain(text).await,
         }
+    }
+
+    fn knows(&self, phrase: &str) -> bool {
+        self.cni.as_ref().is_some_and(|l| l.knows(phrase))
+    }
+
+    /// Asks the AI, then carries out any `DO:` lines in its answer.
+    async fn ask_brain(&mut self, text: &str) -> Result<String> {
+        let answer = self.brain.ask(text).await?;
+        let (mut said, actions) = split_actions(&answer);
+        for name in actions {
+            let done = match &self.cni {
+                // Exact names only: the AI must not rely on the looser matching meant for speech.
+                Some(link) if link.control_names().contains(&name.as_str()) => link.click(&name),
+                _ => format!("I don't have a control called {name}."),
+            };
+            if !said.is_empty() {
+                said.push(' ');
+            }
+            said.push_str(&done);
+        }
+        Ok(said)
     }
 
     async fn run_intent(&mut self, intent: Intent) -> String {
@@ -150,6 +193,33 @@ impl Assistant {
     }
 }
 
+/// Drops the polite wrapping around a command: "hey, can you ... for me please" -> "...".
+fn strip_politeness(text: &str) -> String {
+    let lower = text.to_lowercase();
+    let mut w: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).filter(|x| !x.is_empty()).collect();
+    while w.first().is_some_and(|x| matches!(*x, "hey" | "ok" | "okay" | "copilot" | "can" | "could" | "would" | "will" | "you" | "please" | "go" | "ahead" | "and")) {
+        w.remove(0);
+    }
+    while w.last().is_some_and(|x| matches!(*x, "please" | "now" | "me" | "for" | "thanks")) {
+        w.pop();
+    }
+    w.join(" ")
+}
+
+/// Separates the AI's spoken words from its "DO: <control name>" lines (at most four are honoured).
+fn split_actions(answer: &str) -> (String, Vec<String>) {
+    let mut said = Vec::new();
+    let mut actions = Vec::new();
+    for line in answer.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        match line.strip_prefix("DO:") {
+            Some(name) if actions.len() < 4 => actions.push(name.trim().to_string()),
+            Some(_) => {}
+            None => said.push(line),
+        }
+    }
+    (said.join(" "), actions)
+}
+
 /// "LEGS." / "Left 3." / "Typed K S E A."
 fn spoken_keys(keys: &[String]) -> String {
     if keys.len() == 1 {
@@ -188,8 +258,30 @@ mod tests {
         assistant_with(json!({"cockpit": {"gear_lever": 0.0}}))
     }
 
+    #[test]
+    fn polite_wrapping_and_action_lines() {
+        assert_eq!(strip_politeness("Hey, can you turn on the taxi lights for me, please?"), "turn on the taxi lights");
+        assert_eq!(split_actions("Roger.\nDO: Wing Taxi Lights - On\n"), ("Roger.".into(), vec!["Wing Taxi Lights - On".to_string()]));
+        assert_eq!(split_actions("Two tanks.").1.len(), 0);
+    }
+
+    /// Against the real module: loose phrasing clicks without the AI (which would error here).
+    #[tokio::test]
+    async fn loose_switch_phrases_click_without_any_ai() {
+        let Ok(map) = crate::module_map::ModuleMap::load() else { return };
+        let sim = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let link = CniLink::with_addr(Arc::new(map), &sim.local_addr().unwrap().to_string()).unwrap();
+        let mut a = assistant();
+        a.cni = Some(Arc::new(link));
+        for said in ["taxi lights on please", "can you turn on the taxi lights?"] {
+            assert_eq!(a.ask(said).await.unwrap(), "Clicked Wing Taxi Lights - On, Wheel Taxi Lights - On.", "{said}");
+        }
+        assert!(a.ask("is it dark out").await.is_err(), "ordinary talk goes to the AI");
+    }
+
     #[tokio::test]
     async fn checklist_conversation_works_without_any_ai() {
+
         let mut a = assistant();
         let r = a.ask("run the before landing checklist").await.unwrap();
         assert!(r.contains("Before Landing") && r.contains("Landing gear confirmed") && r.contains("Flaps"), "{r}");

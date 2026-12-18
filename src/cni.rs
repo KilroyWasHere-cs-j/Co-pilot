@@ -140,6 +140,16 @@ impl CniLink {
         }
     }
 
+    /// Does this phrase clearly name something `click` would operate?
+    pub fn knows(&self, phrase: &str) -> bool {
+        matches!(controls::find(&self.controls, phrase), Match::Press(_))
+    }
+
+    /// Every operable control's name, for the AI to choose from.
+    pub fn control_names(&self) -> Vec<&str> {
+        self.controls.iter().map(|c| c.name.as_str()).collect()
+    }
+
     /// Tells the Lua which indicator ids to read back (CNI screen + gauges).
     pub fn watch(&self, ids: &[usize]) -> Result<()> {
         let list: Vec<String> = ids.iter().map(|i| i.to_string()).collect();

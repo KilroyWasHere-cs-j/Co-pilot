@@ -41,10 +41,14 @@ CNI-MU screen text), <checklist> (the \
 running checklist, if any) and <manual_excerpts> (pages from the C-130J manual, with page numbers). \
 Answer ONLY from this context and general aviation knowledge. Never invent numbers, limits or \
 checklist items: if the manual excerpts do not cover the question, say so plainly. \
-You cannot operate anything from this conversation, but the co-pilot program can: the pilot says \
-'turn on the taxi lights' or 'click <control name>' for switches, 'CNI direct to <waypoint>' for the CNI, \
-'run the engine start checklist' or 'check' / 'skip' for checklists. If asked to operate something, \
-give the phrase to say; never claim you did it.";
+You can operate the switches listed in <controls>. To do that, end your reply with one line per switch, \
+exactly 'DO: <name copied from the list>'. Only do this when the pilot's latest message asks you to change \
+something (work out what they mean from the conversation and live_state, e.g. 'turn them off again' or \
+'it is getting dark out here'); never for a question, and never on your own initiative. If it is unclear \
+which switch they mean, or it is an emergency, fuel dump, jettison or landing gear control they did not \
+plainly name, ask instead. The program carries the DO lines out and reports them, so do not say it is \
+done yourself. For the CNI the pilot says 'CNI direct to <waypoint>'; for checklists, 'run the engine \
+start checklist', 'check' or 'skip'.";
 
 /// How many past question/answer pairs to replay in each prompt.
 const HISTORY_PAIRS: usize = 4;
@@ -61,6 +65,8 @@ pub struct CliBrain {
     state: SharedState,
     manual: Arc<Manual>,
     checklists: Arc<Mutex<Runner>>,
+    /// Names of the switches the AI may ask to have operated, one per line.
+    pub controls: String,
     /// Recent (question, answer) pairs, oldest first.
     history: Vec<(String, String)>,
 }
@@ -70,18 +76,23 @@ impl CliBrain {
     pub fn new(state: SharedState, manual: Arc<Manual>, checklists: Arc<Mutex<Runner>>) -> Self {
         let exe = std::env::var_os("COPILOT_CLAUDE_PATH").map(PathBuf::from).unwrap_or_else(|| "claude".into());
         let model = std::env::var("COPILOT_CLI_MODEL").unwrap_or_else(|_| "haiku".into());
-        Self { exe, model, state, manual, checklists, history: Vec::new() }
+        Self { exe, model, state, manual, checklists, controls: String::new(), history: Vec::new() }
     }
 
     /// Answers one question.
     pub async fn ask(&mut self, text: &str) -> Result<String> {
         let prompt = self.build_prompt(text);
         let answer = self.run(&prompt).await?;
-        self.history.push((text.to_string(), answer.clone()));
+        self.note(text, &answer);
+        Ok(answer)
+    }
+
+    /// Remembers an exchange, including ones handled without the AI, so follow-ups make sense.
+    pub fn note(&mut self, said: &str, reply: &str) {
+        self.history.push((said.to_string(), reply.to_string()));
         if self.history.len() > HISTORY_PAIRS {
             self.history.remove(0);
         }
-        Ok(answer)
     }
 
     /// Assembles the context blocks + recent history + the new question.
@@ -108,6 +119,9 @@ impl CliBrain {
         let mut p = format!(
             "<live_state>\n{state}\n</live_state>\n<checklist>\n{checklist}\n</checklist>\n<manual_excerpts>\n{manual}\n</manual_excerpts>\n"
         );
+        if !self.controls.is_empty() {
+            p.push_str(&format!("<controls>\n{}\n</controls>\n", self.controls));
+        }
         for (q, a) in &self.history {
             p.push_str(&format!("Pilot: {q}\nCo-pilot: {a}\n"));
         }
