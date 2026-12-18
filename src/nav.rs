@@ -121,6 +121,82 @@ pub fn derive(state: &mut Value) {
 }
 
 // ===========================================================================
+// Legs read off the CNI-MU LEGS page (works when the sim gives no route, e.g. on a server)
+// ===========================================================================
+
+/// One leg as printed on the LEGS page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Leg {
+    pub name: String,
+    pub course_deg: f64,
+    pub dist_nm: f64,
+    /// Time to go in seconds, if the page showed one.
+    pub secs: Option<u32>,
+}
+
+/// "0037:18" (HHMM:SS) -> seconds.
+fn leg_time(s: &str) -> Option<u32> {
+    let (hm, ss) = s.split_once(':')?;
+    if hm.len() != 4 {
+        return None;
+    }
+    let hm: u32 = hm.parse().ok()?;
+    Some((hm / 100) * 3600 + (hm % 100) * 60 + ss.parse::<u32>().ok()?)
+}
+
+/// Legs on the screen, top to bottom. Each prints as course "088^", distance "3.0NM", time, name
+/// (layout seen in a live session); anything else, including passed waypoints, is skipped.
+pub fn cni_legs(blocks: &[String]) -> Vec<Leg> {
+    if !blocks.iter().any(|b| b.contains(" LEGS")) {
+        return Vec::new();
+    }
+    blocks
+        .windows(4)
+        .filter_map(|w| {
+            Some(Leg {
+                course_deg: w[0].strip_suffix('^')?.parse().ok()?,
+                dist_nm: w[1].strip_suffix("NM")?.parse().ok()?,
+                secs: leg_time(&w[2]),
+                name: w[3].clone(),
+            })
+        })
+        .collect()
+}
+
+/// Remembers the active leg (first leg of LEGS page 1) in `state["cni_leg"]`, stamped with sim time,
+/// so it can still be quoted after the pilot leaves the page.
+pub fn remember_active_leg(state: &mut Value, blocks: &[String]) {
+    if !blocks.iter().any(|b| b.starts_with("1/")) {
+        return;
+    }
+    let Some(leg) = cni_legs(blocks).into_iter().next() else { return };
+    let t = state.get("t").and_then(Value::as_f64).unwrap_or(0.0);
+    if let Some(o) = state.as_object_mut() {
+        o.insert("cni_leg".into(), json!({"name": leg.name, "course_deg": leg.course_deg, "dist_nm": leg.dist_nm, "secs": leg.secs, "t": t}));
+    }
+}
+
+/// Answer from the remembered CNI leg; says how old it is, because it only updates while on screen.
+fn answer_from_cni(q: Question, state: &Value) -> Option<String> {
+    let l = state.get("cni_leg")?;
+    let name = l["name"].as_str()?;
+    let (crs, nm) = (l["course_deg"].as_f64()?, l["dist_nm"].as_f64()?);
+    let text = match q {
+        Question::Distance => format!("{name} is {} away", miles(nm)),
+        Question::Bearing => format!("{name}, course {crs:03.0}"),
+        Question::Eta => format!("{name} in {}", minutes(l["secs"].as_f64()? / 60.0)),
+        Question::NextWaypoint => format!("Next is {name}: {}, course {crs:03.0}", miles(nm)),
+        Question::Route | Question::GroundSpeed => return None,
+    };
+    let age = (state["t"].as_f64().unwrap_or(0.0) - l["t"].as_f64().unwrap_or(0.0)).abs();
+    Some(if age > 10.0 { format!("{text}, as of {} ago on the legs page.", ago(age)) } else { format!("{text}.") })
+}
+
+fn ago(secs: f64) -> String {
+    if secs < 90.0 { format!("{secs:.0} seconds") } else { format!("{:.0} minutes", secs / 60.0) }
+}
+
+// ===========================================================================
 // Spoken answers (used by the instant voice commands, no AI needed)
 // ===========================================================================
 
@@ -149,8 +225,15 @@ fn turn(rel: f64) -> String {
 
 /// Answers a navigation question from `state["nav"]`.
 pub fn answer(q: Question, state: &Value) -> String {
+    // Ground speed needs no route.
+    if let (Question::GroundSpeed, Some(ms)) = (q, state.get("gs_ms").and_then(Value::as_f64)) {
+        return format!("Ground speed {:.0} knots.", ms * MS_TO_KT);
+    }
     let Some(n) = state.get("nav") else {
-        return "I don't have a route from the sim. Is there a mission route and is DCS sending data?".into();
+        if let Some(a) = answer_from_cni(q, state) {
+            return a;
+        }
+        return "I don't have a route. Bring up LEGS page 1 on the pilot's CNI and ask again.".into();
     };
     let f = |k: &str| n.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let (wpt, count) = (f("wpt") as u32, f("count") as u32);
@@ -174,7 +257,28 @@ mod tests {
     const NM: f64 = 1852.0;
 
     #[test]
+    fn legs_page_as_seen_live_is_read_and_remembered() {
+        let page: Vec<String> = ["1", "MOD LEGS 1 HIST", "1/2", "URSS", "00098", "088^", "3.0NM", "0000:58", "LAUNC", "DIR", "180/", "00131", "ROUTE 1>"].map(String::from).to_vec();
+        assert_eq!(cni_legs(&page), vec![Leg { name: "LAUNC".into(), course_deg: 88.0, dist_nm: 3.0, secs: Some(58) }]);
+        assert_eq!(leg_time("0137:18"), Some(5838));
+
+        let mut s = json!({"t": 100.0});
+        remember_active_leg(&mut s, &page);
+        assert_eq!(answer(Question::Distance, &s), "LAUNC is 3.0 miles away.");
+        s["t"] = json!(160.0);
+        assert!(answer(Question::Eta, &s).contains("as of 60 seconds ago"));
+
+        // Page 2 holds later legs, so it must not replace the active one.
+        let mut two = page.clone();
+        two[2] = "2/2".into();
+        two[8] = "W3".into();
+        remember_active_leg(&mut s, &two);
+        assert_eq!(s["cni_leg"]["name"], "LAUNC");
+    }
+
+    #[test]
     fn bearing_and_distance_follow_dcs_axes() {
+
         // x = north, z = east. A point 10 nm north: bearing 0. 10 nm east: bearing 90.
         assert!((bearing((0.0, 0.0), (10.0 * NM, 0.0)) - 0.0).abs() < 1e-9);
         assert!((bearing((0.0, 0.0), (0.0, 10.0 * NM)) - 90.0).abs() < 1e-9);

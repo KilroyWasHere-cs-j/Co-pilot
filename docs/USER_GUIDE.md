@@ -229,7 +229,8 @@ back as zero), so engine items are confirmed by voice.
   session. Engine values, mission-route navigation and "CNI direct to" did not. CNI key presses are untried. After installing the updated Lua, run `cargo run -- dump` in
   the cockpit: it prints the CNI screen text, gauge and engine values. If the values look wrong, that output is
   what's needed to fix the parsing.
-- **Navigation follows the mission route**, not a flight plan edited in the CNI-MU.
+- **Navigation follows the mission route** when the sim provides one. Without it (seen on a multiplayer server),
+  distance, course and time come from LEGS page 1 on the pilot's CNI, as of the last time it was on screen.
 - **Only some checklist items verify themselves** (engine start completion, APU RPM); the rest are spoken confirmations.
 - **Callouts are only as good as the data.** They need `alt_agl_m` (radar altitude) and the gear lever value from the
   Lua exporter; if DCS doesn't supply them the related callouts simply never fire. Re-install the updated

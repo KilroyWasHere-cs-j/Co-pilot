@@ -87,6 +87,7 @@ pub fn apply(state: &mut Value, map: &ModuleMap) {
             }
         } else if path.contains("CNI_MU/init_pilot.lua") {
             let b = blocks(raw);
+            nav::remember_active_leg(state, &b);
             if let Some(obj) = state.as_object_mut() {
                 obj.insert("cni".into(), json!({"text": readable(&b), "blocks": b}));
             }
