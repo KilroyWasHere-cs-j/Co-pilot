@@ -29,6 +29,8 @@ Be brief and radio-style: replies are spoken aloud, so no markdown, lists, or lo
 Use get_flight_state for anything about the aircraft's current state and search_manual for \
 procedures, limits, and systems. Never invent numbers or checklist items; if the manual does \
 not cover it, say so.\n\
+You cannot operate switches yourself; the pilot can say 'turn on <control>' or 'click <control name>' and \
+the co-pilot program does it.\n\
 Checklists: when asked to run one, call start_checklist, then read the challenge aloud \
 and wait for the pilot's response. When the pilot responds (or says check/skip), call \
 complete_item (skipped=true for skips) and read the next challenge. Stop and warn if \

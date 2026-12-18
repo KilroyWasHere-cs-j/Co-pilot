@@ -214,7 +214,7 @@ manual itself contains no checklists, so treat them as study aids, not official 
 - The AI brain cannot press anything; only these exact phrases do. If you ask it what is on the CNI, it reads the
   screen text.
 
-**Switches.** Start with "click" (or "flip") and the control's name: "click parking brake on", "click landing
+**Switches.** Say "turn on ..." / "turn off ...", or start with "click" (or "flip") and the control's name: "click parking brake on", "click landing
 lights off", "click generator 2 on". The names are the ones in DCS's own Controls list for the C-130J. If what you
 say fits several different controls, it lists them and presses nothing. Not yet tried in the sim.
 

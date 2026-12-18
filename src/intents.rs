@@ -84,6 +84,15 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
         return Some(Intent::Click(w[1..].join(" ")));
     }
 
+    // "turn on the taxi lights" / "turn the taxi lights off" (also "switch ..."): the same as a click.
+    if matches!(w[0].as_str(), "turn" | "switch") {
+        let state: Vec<&str> = w.iter().map(String::as_str).filter(|x| matches!(*x, "on" | "off")).collect();
+        let what: Vec<&str> = w[1..].iter().map(String::as_str).filter(|x| !matches!(*x, "on" | "off")).collect();
+        if let ([state], false) = (state.as_slice(), what.is_empty()) {
+            return Some(Intent::Click(format!("{} {state}", what.join(" "))));
+        }
+    }
+
     // ---- Commands that only make sense while a checklist is running ----------
     if runner.is_active() {
         if joined.contains("abort") || joined.contains("cancel checklist") || joined.contains("stop checklist") || joined.contains("end checklist") {
@@ -293,6 +302,10 @@ mod tests {
         assert_eq!(parse("which waypoint is next", &r), Some(Intent::Nav(Question::NextWaypoint)));
         assert_eq!(parse("Click the parking brake on.", &r), Some(Intent::Click("the parking brake on".into())));
         assert_eq!(parse("how do I click the parking brake", &r), None);
+        for said in ["turn on taxi lights", "turn taxi lights on", "switch on taxi lights"] {
+            assert_eq!(parse(said, &r), Some(Intent::Click("taxi lights on".into())), "{said}");
+        }
+        assert_eq!(parse("turn left heading 090", &r), None);
         // Not navigation: ordinary questions pass through to the AI.
         assert_eq!(parse("how far can the aircraft fly on one tank", &r), None);
     }

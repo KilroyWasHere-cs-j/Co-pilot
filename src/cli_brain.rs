@@ -41,8 +41,10 @@ CNI-MU screen text), <checklist> (the \
 running checklist, if any) and <manual_excerpts> (pages from the C-130J manual, with page numbers). \
 Answer ONLY from this context and general aviation knowledge. Never invent numbers, limits or \
 checklist items: if the manual excerpts do not cover the question, say so plainly. \
-You cannot operate the cockpit or run checklists yourself; the pilot says things like 'run the \
-engine start checklist' or 'check' / 'skip' to the checklist system directly.";
+You cannot operate anything from this conversation, but the co-pilot program can: the pilot says \
+'turn on the taxi lights' or 'click <control name>' for switches, 'CNI direct to <waypoint>' for the CNI, \
+'run the engine start checklist' or 'check' / 'skip' for checklists. If asked to operate something, \
+give the phrase to say; never claim you did it.";
 
 /// How many past question/answer pairs to replay in each prompt.
 const HISTORY_PAIRS: usize = 4;
