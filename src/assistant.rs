@@ -80,7 +80,7 @@ impl Assistant {
         });
         match intent {
             // A switch phrase that matches nothing ("turn them off") needs the AI's sense of context.
-            Some(Intent::Click(what)) if !self.knows(&what) && matches!(self.brain, Brain::Cli(_)) => self.ask_brain(text).await,
+            Some(Intent::Click(what)) if self.cni.is_some() && !self.knows(&what) && matches!(self.brain, Brain::Cli(_)) => self.ask_brain(text).await,
             Some(i) => {
                 let switch = matches!(i, Intent::Click(_));
                 let reply = self.run_intent(i).await;
@@ -101,6 +101,9 @@ impl Assistant {
     async fn ask_brain(&mut self, text: &str) -> Result<String> {
         let answer = self.brain.ask(text).await?;
         let (mut said, actions) = split_actions(&answer);
+        if !actions.is_empty() && old_exporter(&self.state.read().unwrap()) {
+            return Ok(OLD_EXPORTER.into());
+        }
         for name in actions {
             let done = match &self.cni {
                 // Exact names only: the AI must not rely on the looser matching meant for speech.
@@ -117,6 +120,9 @@ impl Assistant {
 
     async fn run_intent(&mut self, intent: Intent) -> String {
         let snap = self.state.read().unwrap().clone();
+        if matches!(intent, Intent::Click(_) | Intent::Cni(_) | Intent::CniDirect(_)) && old_exporter(&snap) {
+            return OLD_EXPORTER.into();
+        }
         match intent {
             Intent::Nav(q) => nav::answer(q, &snap),
             Intent::Cni(keys) => self.press(&keys),
@@ -193,6 +199,13 @@ impl Assistant {
     }
 }
 
+const OLD_EXPORTER: &str = "I can't do that yet: DCS is still running the old export script, which ignores me. Leave the mission or server and join again.";
+
+/// DCS only loads the export script when a mission starts, so an updated one may not be running.
+fn old_exporter(state: &serde_json::Value) -> bool {
+    state.get("t").is_some() && state["exporter"].as_u64().unwrap_or(1) < 2
+}
+
 /// Drops the polite wrapping around a command: "hey, can you ... for me please" -> "...".
 fn strip_politeness(text: &str) -> String {
     let lower = text.to_lowercase();
@@ -256,6 +269,13 @@ mod tests {
 
     fn assistant() -> Assistant {
         assistant_with(json!({"cockpit": {"gear_lever": 0.0}}))
+    }
+
+    #[tokio::test]
+    async fn says_so_when_dcs_runs_an_old_export_script() {
+        let mut a = assistant_with(json!({"t": 5.0}));
+        assert_eq!(a.ask("click parking brake on").await.unwrap(), OLD_EXPORTER);
+        assert!(!old_exporter(&json!({"t": 5.0, "exporter": 2})));
     }
 
     #[test]

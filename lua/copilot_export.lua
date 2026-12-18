@@ -102,11 +102,14 @@ local function jstr(s)
   return '"' .. s .. '"'
 end
 
+local act_error                             -- why the last click failed, if it did
+
 -- Presses/releases one clickable cockpit part. Two call styles exist in the wild, so try
 -- the per-device form first and fall back to the main-panel form.
 local function perform(dev, cmd, val)
-  local ok = pcall(function() GetDevice(dev):performClickableAction(cmd, val) end)
-  if not ok then pcall(function() GetDevice(0):performClickableAction(dev, cmd, val) end) end
+  local ok, err = pcall(function() GetDevice(dev):performClickableAction(cmd, val) end)
+  if not ok then ok = pcall(function() GetDevice(0):performClickableAction(dev, cmd, val) end) end
+  act_error = not ok and tostring(err) or nil   -- reported in telemetry
 end
 
 -- Parses one line from the co-pilot.
@@ -273,8 +276,11 @@ function LuaExportAfterNextFrame()
 
   -- Units are SI as DCS provides them: metres, metres/second, radians.
   -- (The assistant converts to feet/knots when it speaks.)
+  if act_error then slow = slow .. ',"act_error":' .. jstr(act_error) end
+
+  -- "exporter" tells the co-pilot which version of this script DCS loaded; bump it when commands change.
   local snap = string.format(
-    '{"t":%.1f,"alt_msl_m":%.1f,"alt_agl_m":%.1f,"ias_ms":%.1f,"mach":%.3f,"heading_rad":%.4f,"pitch_rad":%.4f,"bank_rad":%.4f,"vs_ms":%.2f%s%s%s%s%s}',
+    '{"exporter":2,"t":%.1f,"alt_msl_m":%.1f,"alt_agl_m":%.1f,"ias_ms":%.1f,"mach":%.3f,"heading_rad":%.4f,"pitch_rad":%.4f,"bank_rad":%.4f,"vs_ms":%.2f%s%s%s%s%s}',
     t,
     LoGetAltitudeAboveSeaLevel() or 0,
     LoGetAltitudeAboveGroundLevel and LoGetAltitudeAboveGroundLevel() or 0,  -- radar altitude (m)
