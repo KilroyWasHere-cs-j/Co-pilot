@@ -140,23 +140,29 @@ fn parse_commands(text: &str) -> HashMap<String, u32> {
 /// Init-file path of each `indicators[#indicators + 1] = {...}` entry, in order.
 /// The path is the first `script_path .. "..."` string after the opening of the entry.
 fn parse_indicators(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for chunk in text.split("indicators[#indicators + 1]").skip(1) {
-        if let Some(i) = chunk.find("script_path ..") {
-            let after = &chunk[i..];
-            if let Some(start) = after.find('"') {
-                if let Some(len) = after[start + 1..].find('"') {
-                    out.push(after[start + 1..start + 1 + len].to_string());
-                }
-            }
-        }
-    }
-    out
+    // Drop `--` comment lines first: the module keeps a commented-out entry in the middle of the
+    // list, and counting it shifts every later id by one (seen live: total fuel read as DC volts).
+    let code: Vec<&str> = text.lines().filter(|l| !l.trim_start().starts_with("--")).collect();
+    code.join("\n")
+        .split("indicators[#indicators + 1]")
+        .skip(1)
+        // An entry without a script path still occupies an id, so it becomes "" rather than vanishing.
+        .map(|chunk| chunk.find("script_path ..").and_then(|i| chunk[i..].split('"').nth(1)).unwrap_or("").to_string())
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn commented_and_pathless_entries_keep_ids_aligned() {
+        let text = "indicators[#indicators + 1] = {\"a\", script_path .. \"one.lua\"}\n\
+                    -- indicators[#indicators + 1] = {\"b\",\n--   script_path .. \"dead.lua\"}\n\
+                    indicators[#indicators + 1] = {\"c\"}\n\
+                    indicators[#indicators + 1] = {\"d\", script_path .. \"two.lua\"}";
+        assert_eq!(parse_indicators(text), vec!["one.lua", "", "two.lua"]);
+    }
 
     #[test]
     fn counts_devices_commands_and_indicators_in_synthetic_text() {

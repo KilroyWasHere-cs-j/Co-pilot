@@ -45,9 +45,34 @@ fn gauge_name(path: &str) -> Option<String> {
     Some(file.strip_prefix("init_")?.strip_suffix(".lua")?.to_string())
 }
 
+/// The CNI screen as readable text: the raw blocks also hold element GUIDs, the empty scratchpad's
+/// element name and "children are {" nesting markers (all seen live).
+fn readable(blocks: &[String]) -> String {
+    blocks
+        .iter()
+        .filter(|b| !(b.starts_with('{') && b.ends_with('}')) && *b != "cni_scratchpad" && *b != "children are {")
+        .map(|b| b.trim_end_matches('}').trim_end())
+        .filter(|b| !b.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ")
+}
+
+/// The module's engine parameters read 0 for everything from the export environment (seen live,
+/// taxiing). Oil quantity is never really zero on all four, so that means "no data": drop the block
+/// rather than let checklists report a disagreement or the AI quote zeros.
+fn drop_dead_engine_data(state: &mut Value) {
+    let dead = (1..=4).all(|n| state["engine"][format!("oil_qty{n}")].as_f64() == Some(0.0));
+    if dead {
+        if let Some(o) = state.as_object_mut() {
+            o.remove("engine");
+        }
+    }
+}
+
 /// Updates `state` in place. Safe to call on any packet; missing inputs just mean fewer outputs.
 pub fn apply(state: &mut Value, map: &ModuleMap) {
     nav::derive(state);
+    drop_dead_engine_data(state);
 
     let Some(ind) = state.get("ind").and_then(Value::as_object).cloned() else { return };
 
@@ -63,7 +88,7 @@ pub fn apply(state: &mut Value, map: &ModuleMap) {
         } else if path.contains("CNI_MU/init_pilot.lua") {
             let b = blocks(raw);
             if let Some(obj) = state.as_object_mut() {
-                obj.insert("cni".into(), json!({"text": b.join(" | "), "blocks": b}));
+                obj.insert("cni".into(), json!({"text": readable(&b), "blocks": b}));
             }
         }
     }
@@ -109,6 +134,20 @@ mod tests {
     #[test]
     fn watch_list_has_cni_and_overhead_gauges_only() {
         assert_eq!(watch_ids(&map()), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn cni_noise_and_dead_engine_data_are_removed() {
+        let b: Vec<String> = ["{D4AE-1}", "IFF", "children are {", "OFF", "ON }", "cni_scratchpad"].map(String::from).to_vec();
+        assert_eq!(readable(&b), "IFF | OFF | ON");
+
+        let zero = json!({"oil_qty1": 0.0, "oil_qty2": 0.0, "oil_qty3": 0.0, "oil_qty4": 0.0, "ng1": 0.0});
+        let mut s = json!({ "engine": zero });
+        apply(&mut s, &map());
+        assert!(s.get("engine").is_none());
+        let mut live = json!({"engine": {"oil_qty1": 40.0, "ng1": 0.0}});
+        apply(&mut live, &map());
+        assert!(live.get("engine").is_some());
     }
 
     #[test]

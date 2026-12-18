@@ -366,6 +366,8 @@ DCS Lua exporter --UDP 7777--> telemetry.rs --merge--> SharedState --derive::app
   `get_param_handle("eng_N_ng")` etc. Those are the names the module's own ENGINE STATUS HDD page uses
   (`Cockpit/Scripts/HDD/pages/eng_status.lua`), which colours NP by comparing the raw value with 70/99/102/106, so
   they are plain percentages.
+  **Live result: every one reads 0 from the export environment**, so `derive.rs` drops the block and
+  engine items are confirmed by voice.
 * Overhead digital gauges (APU RPM/EGT, fuel, hydraulic, ...) are read as text with `list_indication(id)`;
   `derive.rs` takes the first number and stores `gauge.<name>` (name from `Overhead/init_<name>.lua`).
   The HDD pages are drawn graphically, so they can't be read that way.
@@ -374,7 +376,7 @@ DCS Lua exporter --UDP 7777--> telemetry.rs --merge--> SharedState --derive::app
 Device, command and indicator numbers are not hard-coded; they are parsed from the module's `devices.lua`,
 `command_defs.lua` and `device_init.lua` (device = position of its `counter()`; command = section base 3000 +
 position, `increment_section` adds 1000; indicator = order of `indicators[#indicators + 1]`). Cross-checked by hand
-against the files: `P_CNI` = device 25, `LEGS` = 3019, `KBD_K` = 3052, CNI screen = indicator 77. A test checks the
+against the files: `P_CNI` = device 25, `LEGS` = 3019, `KBD_K` = 3052, CNI screen = indicator 8. A test checks the
 parsed indicator count equals the file's. Path: `COPILOT_DCS_DIR` or the default install folder. If the module
 can't be read the program still starts, with CNI control and indicator gauges disabled.
 
@@ -392,6 +394,11 @@ entered in the CNI-MU. Callouts at the distances in `callouts.toml [navigation]`
   unless the screen splits into exactly 29 blocks), type X, press that line key, and tell the pilot to say
   "CNI execute".
 * `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
+
+### First live session (startup to taxi)
+Worked: telemetry, switch positions, position, CNI screen text, overhead gauges (once the indicator parser
+stopped counting a commented-out entry). Failed: engine parameters (all 0), mission route (none received),
+and the CNI pages do not split into 29 blocks, so `lsk_for` refuses and "CNI direct to" stops after typing.
 
 ### Unverified: check first in a live sim
 1. `list_indication` output format (block layout; first-number extraction for gauges).

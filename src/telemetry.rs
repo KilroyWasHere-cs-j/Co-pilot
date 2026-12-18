@@ -13,6 +13,7 @@
 //! MERGED key-by-key into the stored state (not replaced), then derived values (nav, gauges, CNI
 //! screen) are recomputed - see derive.rs.
 
+use std::io::Write;
 use std::sync::{Arc, RwLock};
 
 use crate::module_map::ModuleMap;
@@ -90,31 +91,51 @@ pub async fn watch(state: SharedState) -> Result<()> {
     }
 }
 
-/// `cargo run -- dump`: once a second, prints the CNI-MU screen, gauge values and engine values the
-/// Lua is sending. Use it on a live sim to check that the parsing assumptions hold: is the
+/// `cargo run -- dump`: once a second, records the CNI-MU screen, gauge values and engine values the
+/// Lua is sending to `data/dump.txt` (overwritten each run), so it can be
+/// read after the flight; the screen gets one short line per sample. Use it on a live sim to check that the parsing assumptions hold: is the
 /// screen text split into the blocks we expect, do the gauges show plausible numbers, do the
 /// engine parameters move when you start an engine?
 pub async fn dump(state: SharedState) -> Result<()> {
-    println!("Dumping CNI screen / gauges / engine values once a second (Ctrl+C to quit)...");
+    let mut file = std::fs::File::create("data/dump.txt")?;
+    println!("Recording full detail to data/dump.txt once a second (Ctrl+C to quit)...");
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-        let s = state.read().unwrap().clone();
-        if s.is_null() {
-            println!("(no telemetry yet)");
-            continue;
-        }
-        println!("--- t={} ---", s.get("t").map_or("?".into(), |t| t.to_string()));
-        for key in ["cni", "gauge", "engine", "nav"] {
-            match s.get(key) {
-                Some(v) if key == "cni" => {
-                    println!("cni text : {}", v["text"]);
-                    println!("cni blocks ({}): {}", v["blocks"].as_array().map_or(0, |b| b.len()), v["blocks"]);
-                }
-                Some(v) => println!("{key:8} : {v}"),
-                None => println!("{key:8} : (none)"),
+        let report = dump_report(&state.read().unwrap().clone());
+        println!("{}", dump_line(&state.read().unwrap()));
+        // Written straight through (no buffering), so Ctrl+C loses nothing.
+        writeln!(file, "{report}")?;
+    }
+}
+
+/// The one-line screen summary of a sample: enough to see that data is flowing.
+fn dump_line(s: &Value) -> String {
+    if s.is_null() {
+        return "(no telemetry yet)".into();
+    }
+    let has = |k: &str| if s.get(k).is_some() { "yes" } else { "no" };
+    let title: String = s["cni"]["text"].as_str().unwrap_or("-").chars().take(30).collect();
+    format!("t={}  cockpit:{}  gauges:{}  engine:{}  route:{}  cni: {title}", s["t"], has("cockpit"), has("gauge"), has("engine"), has("route"))
+}
+
+/// The text of one `dump` sample.
+fn dump_report(s: &Value) -> String {
+    if s.is_null() {
+        return "(no telemetry yet)".into();
+    }
+    let mut out = vec![format!("--- t={} ---", s.get("t").map_or("?".into(), |t| t.to_string()))];
+    // Position and cockpit switches too: they show which parts of the exporter are working.
+    for key in ["pos_x", "pos_z", "cockpit", "route", "route_debug", "cni", "gauge", "engine", "nav", "ind"] {
+        match s.get(key) {
+            Some(v) if key == "cni" => {
+                out.push(format!("cni text : {}", v["text"]));
+                out.push(format!("cni blocks ({}): {}", v["blocks"].as_array().map_or(0, |b| b.len()), v["blocks"]));
             }
+            Some(v) => out.push(format!("{key:8} : {v}")),
+            None => out.push(format!("{key:8} : (none)")),
         }
     }
+    out.join("\n")
 }
 
 #[cfg(test)]

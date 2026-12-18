@@ -211,7 +211,7 @@ end
 local function route_json()
   if not LoGetRoute then return "" end
   local ok, r = pcall(LoGetRoute)
-  if not ok or type(r) ~= "table" then return "" end
+  if not ok or type(r) ~= "table" then return ',"route_debug":' .. jstr("LoGetRoute gave: " .. tostring(r)) end
   local list = r.route or r
   local pts = {}
   for _, p in ipairs(list) do
@@ -220,7 +220,12 @@ local function route_json()
       pts[#pts + 1] = string.format("[%.1f,%.1f]", w.x, w.z or w.y)
     end
   end
-  if #pts == 0 then return "" end
+  if #pts == 0 then
+    -- No usable waypoints: report what DCS actually returned so `dump` can show why.
+    local keys = {}
+    for k in pairs(r) do keys[#keys + 1] = tostring(k) end
+    return ',"route_debug":' .. jstr("keys: " .. table.concat(keys, " ") .. " / entries: " .. #list)
+  end
   local g = r.goto_point and (r.goto_point.this_point_num or r.goto_point.point_num)
   return string.format(',"route":{"goto":%s,"pts":[%s]}', tostring(tonumber(g) or "null"), table.concat(pts, ","))
 end

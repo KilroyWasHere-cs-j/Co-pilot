@@ -214,8 +214,9 @@ manual itself contains no checklists, so treat them as study aids, not official 
 - The AI brain cannot press anything; only these exact phrases do. If you ask it what is on the CNI, it reads the
   screen text.
 
-**Gauges.** Engine NG/NP/MGT, APU RPM and similar are read from the cockpit, so the Engine Start and APU Start
-checklists can verify those items themselves.
+**Gauges.** APU RPM/EGT, fuel, hydraulic pressure and the other overhead digital readouts are read from the
+cockpit, so the APU Start checklist can verify RPM itself. Engine NG/NP/MGT are **not** readable yet (they come
+back as zero), so engine items are confirmed by voice.
 
 ## 6. Known limits
 
@@ -224,8 +225,8 @@ checklists can verify those items themselves.
 - **Calibrate with `watch`.** The nacelle-valve values and the flap lever mapping are *inferred*.
   Run `cargo run -- watch`, flip those switches in the cockpit, and compare the printed values with
   the ones in `checklists/*.toml`.
-- **Gauges, CNI reading/keys and navigation are unverified in DCS.** They are built from the module's own scripts
-  and tested against stand-in sockets, but not flown. After installing the updated Lua, run `cargo run -- dump` in
+- **Partly tested in DCS.** Switches, position, overhead gauges and CNI screen reading worked in a first
+  session. Engine values, mission-route navigation and "CNI direct to" did not. CNI key presses are untried. After installing the updated Lua, run `cargo run -- dump` in
   the cockpit: it prints the CNI screen text, gauge and engine values. If the values look wrong, that output is
   what's needed to fix the parsing.
 - **Navigation follows the mission route**, not a flight plan edited in the CNI-MU.
