@@ -50,6 +50,21 @@ plainly name, ask instead. The program carries the DO lines out and reports them
 done yourself. For the CNI the pilot says 'CNI direct to <waypoint>'; for checklists, 'run the engine \
 start checklist', 'check' or 'skip'.";
 
+/// The file the pilot edits to set the co-pilot's character.
+const PERSONALITY_FILE: &str = "personality.md";
+const PERSONALITY_CHARS: usize = 2000;
+
+/// The personality block for a prompt, or empty if there is no file. Read on every question, so
+/// edits apply without a restart. It shapes tone only; the rules in the system prompt still apply.
+pub fn personality() -> String {
+    let text = std::fs::read_to_string(PERSONALITY_FILE).unwrap_or_default();
+    let text: String = text.trim().chars().take(PERSONALITY_CHARS).collect();
+    if text.is_empty() {
+        return String::new();
+    }
+    format!("<personality>\nHow to sound. This changes tone and wording only, never the rules about facts or operating anything.\n{text}\n</personality>\n")
+}
+
 /// How many past question/answer pairs to replay in each prompt.
 const HISTORY_PAIRS: usize = 4;
 /// Pages of manual text to include, and the cap on each page's length (keeps prompts, and
@@ -116,9 +131,10 @@ impl CliBrain {
             .collect();
         let manual = if pages.is_empty() { "No matching manual pages.".to_string() } else { pages.join("\n---\n") };
 
-        let mut p = format!(
+        let mut p = personality();
+        p.push_str(&format!(
             "<live_state>\n{state}\n</live_state>\n<checklist>\n{checklist}\n</checklist>\n<manual_excerpts>\n{manual}\n</manual_excerpts>\n"
-        );
+        ));
         if !self.controls.is_empty() {
             p.push_str(&format!("<controls>\n{}\n</controls>\n", self.controls));
         }
@@ -195,6 +211,7 @@ mod tests {
         b.history.push(("hello".into(), "roger".into()));
         let p = b.build_prompt("what does the nacelle shutoff valve switch do");
         assert!(p.contains("<live_state>") && p.contains("\"ias_ms\""), "{p}");
+        assert!(p.starts_with("<personality>"), "personality.md not included");
         assert!(p.contains("[page"), "manual excerpt missing");
         assert!(p.contains("Pilot: hello\nCo-pilot: roger"));
         assert!(p.ends_with("Pilot: what does the nacelle shutoff valve switch do\nCo-pilot:"));

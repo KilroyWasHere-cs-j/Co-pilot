@@ -32,6 +32,11 @@ An AI right-seat co-pilot for the **DCS World C-130J**, written in Rust. Type to
 A switch command that clearly names a control is sent immediately, with no confirmation. The co-pilot never
 presses EXEC unless you say `CNI execute`.
 
+## Personality
+
+Edit [`personality.md`](personality.md) in plain English to change how the co-pilot talks to you. It applies from
+the next question. It only affects answers from the AI: checklist, switch and callout lines are fixed.
+
 ## Setup
 
 You need Windows, DCS World with the C-130J module, [Rust](https://rustup.rs) and

@@ -133,6 +133,14 @@ $env:COPILOT_VOICE = "Microsoft Zira Desktop"
 
 ---
 
+### Personality
+
+`personality.md` in the project folder describes how the co-pilot should sound, in plain English. Change it and
+the next question uses it. Only AI answers are affected; checklist readouts, "Clicked ..." and callouts are fixed
+wording. Delete the file for a neutral co-pilot.
+
+---
+
 ## 3. What to say
 
 **Systems questions** (answered from the manual, with page numbers when relevant)

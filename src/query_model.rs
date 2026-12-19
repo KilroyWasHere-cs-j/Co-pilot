@@ -150,7 +150,7 @@ impl Conversation {
         let body = json!({
             "model": MODEL,
             "max_tokens": 1024, // replies are short spoken sentences; this is plenty
-            "system": SYSTEM,
+            "system": format!("{SYSTEM}\n{}", crate::cli_brain::personality()),
             "messages": self.messages,
             // The tool menu. Claude only sees these descriptions and schemas, so the
             // wording here is what teaches it when to use each tool.
