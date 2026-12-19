@@ -86,10 +86,35 @@ pub fn parse(text: &str, map: &ModuleMap) -> Vec<Control> {
     out
 }
 
+/// Cockpit controls with no key binding, taken from clickabledata.lua:
+/// (name, device, command table, command, value, value sent on release).
+/// The emergency depressurize switch is deliberately not here.
+const EXTRA: &[(&str, &str, &str, &str, f64, Option<f64>)] = &[
+    ("Flight Deck Temperature Up", "PLANE_ATM", "AIRCOND", "flt_temp", 1.0, Some(0.0)),
+    ("Flight Deck Temperature Down", "PLANE_ATM", "AIRCOND", "flt_temp", -1.0, Some(0.0)),
+    ("Cargo Temperature Up", "PLANE_ATM", "AIRCOND", "cargo_temp", 1.0, Some(0.0)),
+    ("Cargo Temperature Down", "PLANE_ATM", "AIRCOND", "cargo_temp", -1.0, Some(0.0)),
+    ("Outflow Valve Open", "PLANE_ATM", "AIRCOND", "press_valve_man_open", 1.0, Some(0.0)),
+    ("Outflow Valve Close", "PLANE_ATM", "AIRCOND", "press_valve_man_open", -1.0, Some(0.0)),
+    ("Landing Altitude Selector Up", "PLANE_ATM", "AIRCOND", "landing_press", 0.1, None),
+    ("Landing Altitude Selector Down", "PLANE_ATM", "AIRCOND", "landing_press", -0.1, None),
+    ("Pressurization Rate Up", "PLANE_ATM", "AIRCOND", "auto_rate", 0.15, None),
+    ("Pressurization Rate Down", "PLANE_ATM", "AIRCOND", "auto_rate", -0.15, None),
+];
+
+fn extras(map: &ModuleMap) -> impl Iterator<Item = Control> + '_ {
+    EXTRA.iter().filter_map(|&(name, device, table, command, value, up)| {
+        let command = map.command(table, command)?;
+        Some(Control { name: name.into(), device: map.device(device)?, command, value, release: up.map(|v| (command, v)) })
+    })
+}
+
 /// Loads the bindings from the installed module.
 pub fn load(map: &ModuleMap) -> Vec<Control> {
     let path = ModuleMap::scripts_dir().join(r"..\..\Input\C-130J\keyboard\default.lua");
-    std::fs::read(path).map(|b| parse(&String::from_utf8_lossy(&b), map)).unwrap_or_default()
+    let mut out = std::fs::read(path).map(|b| parse(&String::from_utf8_lossy(&b), map)).unwrap_or_default();
+    out.extend(extras(map));
+    out
 }
 
 /// Picks the control(s) a phrase means.
@@ -160,7 +185,7 @@ mod tests {
         let Ok(map) = ModuleMap::load() else { return };
         let c = load(&map);
         assert!(c.len() > 200, "only {} controls parsed", c.len());
-        for p in ["parking brake on", "battery off", "landing lights on", "taxi lights off", "generator 2 on"] {
+        for p in ["cargo temperature up", "outflow valve close", "parking brake on", "battery off", "landing lights on", "taxi lights off", "generator 2 on"] {
             assert!(!pressed(&c, p).is_empty(), "{p}: {:?}", find(&c, p));
         }
     }

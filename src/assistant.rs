@@ -123,7 +123,7 @@ impl Assistant {
 
     async fn run_intent(&mut self, intent: Intent) -> String {
         let snap = self.state.read().unwrap().clone();
-        if matches!(intent, Intent::Click(_) | Intent::Cni(_) | Intent::CniDirect(_) | Intent::Autopilot(_)) && old_exporter(&snap) {
+        if matches!(intent, Intent::Click(_) | Intent::Cni(_) | Intent::CniDirect(_) | Intent::Autopilot(_) | Intent::Flaps(_)) && old_exporter(&snap) {
             return OLD_EXPORTER.into();
         }
         match intent {
@@ -131,6 +131,7 @@ impl Assistant {
             Intent::Fuel => fuel::report(&snap),
             Intent::FuelToWaypoint => fuel::make_waypoint(&snap),
             Intent::Autopilot(cmd) => self.autopilot(cmd).await,
+            Intent::Flaps(pct) => self.flaps(pct).await,
             Intent::Debrief => debrief::report(&snap, &self.checklists.lock().unwrap().skipped),
             Intent::Mute(on) => {
                 self.set_state("muted", serde_json::json!(on));
@@ -167,6 +168,20 @@ impl Assistant {
             (false, Some(false)) => "Autopilot off.".into(),
             (false, Some(true)) => "The autopilot switch is still engaged. Use your yoke disconnect.".into(),
             (_, None) => "Autopilot switch sent. I can't see whether it took.".into(),
+        }
+    }
+
+    /// Moves the flap lever and reports where it actually ended up.
+    async fn flaps(&mut self, pct: u32) -> String {
+        let Some(link) = self.cni.clone() else { return "I can't move the flaps: I couldn't read the module files.".into() };
+        if let Err(e) = link.flaps(f64::from(pct) / 100.0) {
+            return format!("Couldn't move the flaps: {e}");
+        }
+        tokio::time::sleep(Duration::from_millis(2000)).await;
+        match self.state.read().unwrap()["cockpit"]["flap_lever"].as_f64() {
+            Some(v) if (v * 100.0 - f64::from(pct)).abs() <= 6.0 => format!("Flap lever {pct} percent."),
+            Some(v) => format!("I asked for {pct} percent but the lever shows {:.0}. Set it yourself.", v * 100.0),
+            None => format!("Sent flaps {pct}. I can't see the lever, so check it."),
         }
     }
 

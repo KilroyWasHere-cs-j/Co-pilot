@@ -48,6 +48,8 @@ pub enum Intent {
     /// "Set bingo fuel 6000", in pounds.
     SetBingo(u32),
     Debrief,
+    /// Move the flap lever, in percent.
+    Flaps(u32),
     /// Engage, disengage or press a mode button.
     Autopilot(autopilot::Command),
     /// Silence (true) or allow (false) everything said unprompted.
@@ -143,6 +145,15 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
         _ => {}
     }
 
+    // ---- Flaps, pressurization and air conditioning -------------------------
+    // (After the checklist block, so "flaps up" still answers a "Flaps" challenge.)
+    if let Some(pct) = parse_flaps(&joined) {
+        return Some(Intent::Flaps(pct));
+    }
+    if let Some(control) = air_control(&joined) {
+        return Some(Intent::Click(control.into()));
+    }
+
     // ---- Fuel and debrief ---------------------------------------------------
     if has("bingo") && has("set") {
         return parse_pounds(&w).map(Intent::SetBingo);
@@ -186,6 +197,36 @@ fn parse_pounds(w: &[String]) -> Option<u32> {
     let digits: String = w.iter().filter(|x| x.chars().all(|c| c.is_ascii_digit())).cloned().collect();
     let n: u32 = digits.parse().ok()?;
     Some(if w.iter().any(|x| x == "thousand") && n < 1000 { n * 1000 } else { n })
+}
+
+/// "flaps up", "set flaps 50", "flaps full": the whole utterance, so questions about flaps pass by.
+fn parse_flaps(said: &str) -> Option<u32> {
+    let rest = said.strip_prefix("set ").unwrap_or(said).strip_prefix("flaps ")?;
+    match rest.strip_suffix(" percent").unwrap_or(rest) {
+        "up" | "0" => Some(0),
+        "fifty" | "half" => Some(50),
+        "full" | "down" | "hundred" | "1 hundred" => Some(100),
+        n => n.parse().ok().filter(|p| *p <= 100),
+    }
+}
+
+/// Everyday phrases for the pressurization and air conditioning panel -> control names.
+fn air_control(said: &str) -> Option<&'static str> {
+    Some(match said {
+        "pressurization auto" | "set pressurization auto" => "Pressurization Mode - AUTO",
+        "pressurization manual" | "set pressurization manual" => "Pressurization Mode - MAN",
+        "pressurization constant altitude" | "set pressurization constant altitude" => "Pressurization Mode - CONST ALT",
+        "pressurization off" | "no pressurization" => "Pressurization Mode - NO PRESS",
+        "aux vent" | "pressurization aux vent" => "Pressurization Mode - AUX VENT",
+        "flight deck warmer" | "warmer up front" => "Flight Deck Temperature Up",
+        "flight deck cooler" | "cooler up front" => "Flight Deck Temperature Down",
+        "cargo warmer" | "warmer in the back" => "Cargo Temperature Up",
+        "cargo cooler" | "cooler in the back" => "Cargo Temperature Down",
+        "underfloor heat" => "Underfloor - Heat/Fan",
+        "underfloor fan" => "Underfloor - Fan",
+        "underfloor off" => "Underfloor - Off",
+        _ => return None,
+    })
 }
 
 /// Recognizes navigation questions: "how far to the next waypoint", "what's my ETA", "what heading to the
@@ -339,6 +380,16 @@ mod tests {
         for name in ["Climb", "Cruise", "Descent", "After Landing", "Before Landing"] {
             assert_eq!(parse(&format!("run the {name} checklist"), &r), Some(Intent::Start(name.into())), "{name}");
         }
+    }
+
+    #[test]
+    fn flaps_and_air_phrases() {
+        let r = idle();
+        assert_eq!(parse("Set flaps 50.", &r), Some(Intent::Flaps(50)));
+        assert_eq!(parse("flaps fifty percent", &r), Some(Intent::Flaps(50)));
+        assert_eq!(parse("flaps up", &r), Some(Intent::Flaps(0)));
+        assert_eq!(parse("what are the flaps limits", &r), None);
+        assert_eq!(parse("cargo warmer", &r), Some(Intent::Click("Cargo Temperature Up".into())));
     }
 
     #[test]

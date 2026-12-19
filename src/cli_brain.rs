@@ -49,7 +49,7 @@ which switch they mean, or it is an emergency, fuel dump, jettison or landing ge
 plainly name, ask instead. The program carries the DO lines out and reports them, so do not say it is \
 done yourself. For the CNI the pilot says 'CNI direct to <waypoint>'; for checklists, 'run the engine \
 start checklist', 'check' or 'skip'. Other phrases the program handles itself: 'mute', 'unmute', 'how is our fuel', \
-'set bingo fuel <pounds>', 'can we make the next waypoint', 'debrief', 'go direct to <waypoint>'.";
+'set bingo fuel <pounds>', 'can we make the next waypoint', 'debrief', 'go direct to <waypoint>', 'flaps 50', 'autopilot on', 'altitude hold'.";
 
 /// The file the pilot edits to set the co-pilot's character.
 const PERSONALITY_FILE: &str = "personality.md";

@@ -140,6 +140,14 @@ impl CniLink {
         }
     }
 
+    /// Puts the flap lever at `position` (0 = up, 1 = full).
+    pub fn flaps(&self, position: f64) -> Result<()> {
+        let dev = self.map.device("MECH_INTERFACE").context("module map has no MECH_INTERFACE device")?;
+        let cmd = self.map.command("MECH_INTERFACE", "flap_axis").context("module has no flap command")?;
+        self.sock.send(format!("act {dev} {cmd} {position}\n").as_bytes())?;
+        Ok(())
+    }
+
     /// Does this phrase clearly name something `click` would operate?
     pub fn knows(&self, phrase: &str) -> bool {
         matches!(controls::find(&self.controls, phrase), Match::Press(_))

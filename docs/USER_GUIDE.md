@@ -178,6 +178,16 @@ Say the whole command on its own:
 The mode buttons toggle, so saying one twice turns it off again, and the co-pilot can't see the lights. Setting a
 heading, altitude or speed value by voice is not built yet. Not confirmed in the sim: try it first at a safe height.
 
+### Flaps, pressurization and air conditioning
+
+- `flaps up`, `flaps 50`, `flaps full`. It reads the lever afterwards and tells you if it didn't move there.
+- `pressurization auto` / `manual` / `constant altitude` / `off`, `aux vent`
+- `flight deck warmer` / `cooler`, `cargo warmer` / `cooler`, `underfloor heat` / `fan` / `off`
+- By control name with `click`: `outflow valve open`, `landing altitude selector up`, `pressurization rate down`,
+  `flight deck power`, `cargo bay power` (the power buttons toggle).
+
+The emergency depressurize switch is left out on purpose. None of this is confirmed in the sim.
+
 ## 3. What to say
 
 **Systems questions** (answered from the manual, with page numbers when relevant)
