@@ -362,6 +362,15 @@ mod tts_tests {
     use super::*;
 
     #[test]
+    fn acknowledgements_skip_comments_and_do_not_repeat() {
+        let file = "# note\nHang on.\n\nStandby.\n";
+        assert_eq!(pick_ack(file, "", 0).as_deref(), Some("Hang on."));
+        assert_eq!(pick_ack(file, "Hang on.", 0).as_deref(), Some("Standby."));
+        assert_eq!(pick_ack("Standby.", "Standby.", 7).as_deref(), Some("Standby."));
+        assert_eq!(pick_ack("# only a note", "", 3), None);
+    }
+
+    #[test]
     fn picks_a_piper_voice_only_with_its_settings_file() {
         let dir = std::env::temp_dir().join("copilot_voice_test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -393,6 +402,7 @@ pub async fn run(convo: &mut Assistant, mut callouts: UnboundedReceiver<Callout>
 
     println!("Voice mode. Hold [{}] to talk, release to send. Ctrl+C to quit.", key.name);
     let mut was_down = false;
+    let mut last_ack = String::new();
     let mut pressed_at = Instant::now();
 
     loop {
@@ -424,7 +434,7 @@ pub async fn run(convo: &mut Assistant, mut callouts: UnboundedReceiver<Callout>
             // Key just released: process what was said.
             let samples = rec.end();
             if pressed_at.elapsed() >= MIN_PRESS {
-                if let Err(e) = handle_utterance(convo, &mut tts, &samples, rec.sample_rate, &wav).await {
+                if let Err(e) = handle_utterance(convo, &mut tts, &samples, rec.sample_rate, &wav, &mut last_ack).await {
                     eprintln!("error: {e:#}");
                     let _ = tts.say("Say again, I had a problem.").await;
                 }
@@ -434,15 +444,41 @@ pub async fn run(convo: &mut Assistant, mut callouts: UnboundedReceiver<Callout>
     }
 }
 
+/// Lines spoken while an answer is being worked out; the pilot edits them in this file.
+const ACK_FILE: &str = "acknowledgements.txt";
+/// Answers quicker than this (checklists, switches, navigation) need no "hang on" first.
+const ACK_AFTER: Duration = Duration::from_millis(400);
+
+/// Picks a line from the file's text, never the same one twice running. `seed` supplies the chance.
+fn pick_ack(file: &str, last: &str, seed: usize) -> Option<String> {
+    let lines: Vec<&str> = file.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
+    let fresh: Vec<&str> = lines.iter().copied().filter(|l| *l != last).collect();
+    let from = if fresh.is_empty() { lines } else { fresh };
+    from.get(seed % from.len().max(1)).map(|l| l.to_string())
+}
+
 /// One full turn: audio -> text -> Claude -> speech.
-async fn handle_utterance(convo: &mut Assistant, tts: &mut Speaker, samples: &[f32], rate: u32, wav: &Path) -> Result<()> {
+async fn handle_utterance(convo: &mut Assistant, tts: &mut Speaker, samples: &[f32], rate: u32, wav: &Path, last_ack: &mut String) -> Result<()> {
     write_wav(wav, samples, rate)?;
     let Some(text) = transcribe(wav).await? else {
         println!("[heard nothing]");
         return Ok(());
     };
     println!("you> {text}");
-    let reply = convo.ask(&text).await?;
+    let answer = convo.ask(&text);
+    tokio::pin!(answer);
+    let reply = tokio::select! {
+        r = &mut answer => r?,
+        _ = tokio::time::sleep(ACK_AFTER) => {
+            let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize / 100);
+            if let Some(ack) = pick_ack(&std::fs::read_to_string(ACK_FILE).unwrap_or_default(), last_ack, seed) {
+                println!("copilot> {ack}");
+                tts.say(&ack).await?;
+                *last_ack = ack;
+            }
+            answer.await?
+        }
+    };
     println!("copilot> {reply}\n");
     tts.say(&reply).await
 }

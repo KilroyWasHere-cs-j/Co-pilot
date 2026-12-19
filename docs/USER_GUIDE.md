@@ -100,6 +100,10 @@ Start it before or after DCS; order doesn't matter.
 1. Run `cargo run -- voice`.
 2. **Hold** the push-to-talk key (default **Right Ctrl**), speak, and **release**.
 3. After a second or two you'll hear the answer. Pressing the key again cuts the co-pilot off mid-sentence.
+4. If the answer takes a moment (usually an AI question), it first says something like "Hang on". The lines are
+   in `acknowledgements.txt`: edit it freely, or remove them all to turn this off.
+4. If the answer takes a moment (usually an AI question), it first says something like "Hang on". The lines are
+   in `acknowledgements.txt`: edit it freely, or remove them all to turn this off.
 
 Change the key with an environment variable before launching:
 

@@ -1,0 +1,10 @@
+# What the co-pilot says while working on an answer (voice mode). One line each, picked at random.
+# Lines starting with # are ignored. Delete them all to turn this off.
+Yup, working on it.
+Hang on.
+Standby.
+Yeah, doing magic.
+One sec.
+Copy, checking.
+Let me look.
+On it, boss.
