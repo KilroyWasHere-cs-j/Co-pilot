@@ -188,6 +188,14 @@ heading, altitude or speed value by voice is not built yet. Not confirmed in the
 
 The emergency depressurize switch is left out on purpose. None of this is confirmed in the sim.
 
+### Who does what
+
+**Engines, radios and defenses are the pilot's job.** Don't ask the co-pilot to work engine controls, radios, or
+countermeasures and other defensive systems.
+
+This is a crew rule, not a lock: a "click" or "turn on" command naming one of those switches is still carried out.
+Engine checklists still read out and check the switches, and you make the moves.
+
 ## 3. What to say
 
 **Systems questions** (answered from the manual, with page numbers when relevant)
