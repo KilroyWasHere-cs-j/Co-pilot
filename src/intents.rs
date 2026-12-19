@@ -12,6 +12,7 @@
 //! Matching is deliberately STRICT: "check" only counts as an acknowledgement when it is
 //! (nearly) the whole utterance, so "check the gear status please" still reaches the AI.
 
+use crate::autopilot;
 use crate::checklist::Runner;
 use crate::nav::Question;
 
@@ -47,6 +48,8 @@ pub enum Intent {
     /// "Set bingo fuel 6000", in pounds.
     SetBingo(u32),
     Debrief,
+    /// Engage, disengage or press a mode button.
+    Autopilot(autopilot::Command),
     /// Silence (true) or allow (false) everything said unprompted.
     Mute(bool),
 }
@@ -86,6 +89,11 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
     // Requiring the word keeps ordinary speech from ever pressing keys.
     if has("cni") || has("cnimu") {
         return parse_cni(&w);
+    }
+
+    // ---- Autopilot (before the general switch phrases, which would also match) --
+    if let Some(c) = autopilot::parse(&w) {
+        return Some(Intent::Autopilot(c));
     }
 
     // ---- Cockpit switches: only when the utterance STARTS with a click word ----

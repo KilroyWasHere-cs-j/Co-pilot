@@ -75,6 +75,7 @@ local ARGS = {
   apu_bleed = 355, gear_lever = 126, flap_lever = 16, parking_brake = 29,
   landing_left = 32, landing_right = 33, taxi_lights = 34,
   battery = 371, ext_power = 467,
+  ap_engage = 52,
   gen1 = 341, gen2 = 342, gen3 = 343, gen4 = 344,
 }
 

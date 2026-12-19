@@ -27,6 +27,7 @@ An AI right-seat co-pilot for the **DCS World C-130J**, written in Rust. Type to
 | Navigation | `how far to the next waypoint`, `what's my ETA to the waypoint` |
 | A switch | `turn on the taxi lights`, `click parking brake on` |
 | The CNI | `CNI legs`, `CNI next page`, `CNI type K S E A`, `CNI direct to K S E A` |
+| Autopilot | `autopilot on`, `altitude hold`, `heading hold`, `nav mode` |
 | Fuel | `how's our fuel`, `set bingo fuel 6000`, `can we make the next waypoint` |
 | Quiet | `mute`, `unmute` |
 | After landing | `debrief` |

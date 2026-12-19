@@ -26,6 +26,7 @@
 //! * `derive`      - turns raw telemetry into `nav`, `gauge` and `cni` values.
 
 mod assistant;
+mod autopilot;
 mod callouts;
 mod checklist;
 mod cli_brain;

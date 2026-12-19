@@ -167,6 +167,17 @@ in `callouts.toml`. None of these have been confirmed in the sim yet.
 
 **Muting silences warnings too**, including bingo and gear. Answers to your own questions still come through.
 
+### Autopilot
+
+Say the whole command on its own:
+
+- `autopilot on`, `autopilot off`. It then checks the engage switch and tells you if it sprang back.
+- `altitude hold`, `altitude select`, `heading hold`, `nav mode`, `approach mode`, `vertical speed mode`,
+  `speed hold`, `autothrottle`, `autothrottle off`.
+
+The mode buttons toggle, so saying one twice turns it off again, and the co-pilot can't see the lights. Setting a
+heading, altitude or speed value by voice is not built yet. Not confirmed in the sim: try it first at a safe height.
+
 ## 3. What to say
 
 **Systems questions** (answered from the manual, with page numbers when relevant)

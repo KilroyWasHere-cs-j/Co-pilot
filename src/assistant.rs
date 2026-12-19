@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use crate::autopilot;
 use crate::checklist::Runner;
 use crate::cli_brain::CliBrain;
 use crate::cni::{self, CniLink};
@@ -122,13 +123,14 @@ impl Assistant {
 
     async fn run_intent(&mut self, intent: Intent) -> String {
         let snap = self.state.read().unwrap().clone();
-        if matches!(intent, Intent::Click(_) | Intent::Cni(_) | Intent::CniDirect(_)) && old_exporter(&snap) {
+        if matches!(intent, Intent::Click(_) | Intent::Cni(_) | Intent::CniDirect(_) | Intent::Autopilot(_)) && old_exporter(&snap) {
             return OLD_EXPORTER.into();
         }
         match intent {
             Intent::Nav(q) => nav::answer(q, &snap),
             Intent::Fuel => fuel::report(&snap),
             Intent::FuelToWaypoint => fuel::make_waypoint(&snap),
+            Intent::Autopilot(cmd) => self.autopilot(cmd).await,
             Intent::Debrief => debrief::report(&snap, &self.checklists.lock().unwrap().skipped),
             Intent::Mute(on) => {
                 self.set_state("muted", serde_json::json!(on));
@@ -145,6 +147,26 @@ impl Assistant {
                 None => "I can't work the switches: I couldn't read the module files.".into(),
             },
             checklist_intent => self.run_checklist_intent(checklist_intent, &snap),
+        }
+    }
+
+    /// Works the autopilot, then checks the engage switch actually stayed where it was put (it
+    /// springs back if an engagement condition isn't met).
+    async fn autopilot(&mut self, cmd: autopilot::Command) -> String {
+        let Some(link) = self.cni.clone() else { return "I can't work the autopilot: I couldn't read the module files.".into() };
+        let sent = link.click(cmd.control);
+        if !sent.starts_with("Clicked") {
+            return sent;
+        }
+        let Some(want) = cmd.engage else { return format!("Pressed {}. Check the light.", cmd.label) };
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let now = self.state.read().unwrap()["cockpit"]["ap_engage"].as_f64();
+        match (want, now.map(|v| v > 0.5)) {
+            (true, Some(true)) => "Autopilot engaged.".into(),
+            (true, Some(false)) => "Autopilot didn't stay engaged. Check the turn knob is centred, trim tab normal, and the pitch and lateral switches.".into(),
+            (false, Some(false)) => "Autopilot off.".into(),
+            (false, Some(true)) => "The autopilot switch is still engaged. Use your yoke disconnect.".into(),
+            (_, None) => "Autopilot switch sent. I can't see whether it took.".into(),
         }
     }
 
