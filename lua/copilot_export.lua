@@ -205,15 +205,53 @@ local function engine_json()
 end
 
 -- ,"ind":{"33":"raw text",...}  raw list_indication() text for each watched indicator.
+local ind_turn = 0
 local function ind_json()
   if #watch_ids == 0 or not list_indication then return "" end
-  local parts = {}
-  for _, id in ipairs(watch_ids) do
+  local parts, size = {}, 0
+  ind_turn = ind_turn + 1
+  for k = 0, #watch_ids - 1 do
+    -- Start somewhere new each time, so screens left out for size get their turn next.
+    local id = watch_ids[(ind_turn + k) % #watch_ids + 1]
     local ok, s = pcall(list_indication, id)
-    if ok and type(s) == "string" and #s > 0 then parts[#parts + 1] = string.format('"%d":%s', id, jstr(s)) end
+    if ok and type(s) == "string" and #s > 0 then
+      local part = string.format('"%d":%s', id, jstr(s))
+      -- One UDP packet holds 64 KB; going over would lose the whole packet.
+      if size + #part < 55000 then parts[#parts + 1] = part; size = size + #part end
+    end
   end
   if #parts == 0 then return "" end
   return ',"ind":{' .. table.concat(parts, ",") .. '}'
+end
+
+-- Any plain Lua value as JSON, for data whose shape we don't know yet. Depth-limited, and NaN/infinity
+-- become null: either would make the whole packet unreadable.
+local function jany(v, depth)
+  local kind = type(v)
+  if kind == "number" then
+    if v ~= v or v == math.huge or v == -math.huge then return "null" end
+    return string.format("%.6g", v)
+  end
+  if kind == "boolean" then return tostring(v) end
+  if kind == "string" then return jstr(v) end
+  if kind ~= "table" or depth > 4 then return "null" end
+  local parts = {}
+  for k, x in pairs(v) do
+    if #parts >= 64 then break end
+    parts[#parts + 1] = jstr(tostring(k)) .. ":" .. jany(x, depth + 1)
+  end
+  return "{" .. table.concat(parts, ",") .. "}"
+end
+
+-- Threat warning data: DCS's radar warning export and the countermeasure counts. "sensor_export" is
+-- false when the server forbids it. What the C-130J actually fills in is not yet known.
+local function threat_json()
+  local function get(fn)
+    if not fn then return "null" end
+    local ok, v = pcall(fn)
+    return ok and jany(v, 0) or "null"
+  end
+  return ',"tws":' .. get(LoGetTWSInfo) .. ',"snares":' .. get(LoGetSnares) .. ',"sensor_export":' .. get(LoIsSensorExportAllowed)
 end
 
 -- ,"route":{"goto":3,"pts":[[x,z],...]}  the mission route. World coordinates are metres,
@@ -280,7 +318,7 @@ function LuaExportAfterNextFrame()
 
   -- "exporter" tells the co-pilot which version of this script DCS loaded; bump it when commands change.
   local snap = string.format(
-    '{"exporter":2,"t":%.1f,"alt_msl_m":%.1f,"alt_agl_m":%.1f,"ias_ms":%.1f,"mach":%.3f,"heading_rad":%.4f,"pitch_rad":%.4f,"bank_rad":%.4f,"vs_ms":%.2f%s%s%s%s%s}',
+    '{"exporter":3,"t":%.1f,"alt_msl_m":%.1f,"alt_agl_m":%.1f,"ias_ms":%.1f,"mach":%.3f,"heading_rad":%.4f,"pitch_rad":%.4f,"bank_rad":%.4f,"vs_ms":%.2f%s%s%s%s%s}',
     t,
     LoGetAltitudeAboveSeaLevel() or 0,
     LoGetAltitudeAboveGroundLevel and LoGetAltitudeAboveGroundLevel() or 0,  -- radar altitude (m)
@@ -288,7 +326,7 @@ function LuaExportAfterNextFrame()
     LoGetMachNumber() or 0,
     sd.Heading or 0, sd.Pitch or 0, sd.Bank or 0,
     LoGetVerticalVelocity() or 0,
-    posj, extra, cockpit_json(), engine_json(), slow)
+    posj, extra, cockpit_json(), engine_json(), threat_json() .. slow)
 
   udp:send(snap)
 end

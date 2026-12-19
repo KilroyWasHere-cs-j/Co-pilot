@@ -75,7 +75,8 @@ async fn main() -> Result<()> {
     // Tell the Lua which indicators to read back (CNI screen + overhead gauges). UDP can be lost and DCS
     // may start after us, so repeat it every few seconds; it is cheap and idempotent.
     if let Some(link) = cni_link.clone() {
-        let ids = derive::watch_ids(&map);
+        // The threat recorder watches the warning displays instead of the CNI and gauges.
+        let ids = if mode.as_deref() == Some("threats") { telemetry::threat_ids(&map) } else { derive::watch_ids(&map) };
         tokio::spawn(async move {
             loop {
                 let _ = link.watch(&ids);
@@ -90,6 +91,10 @@ async fn main() -> Result<()> {
     }
     if mode.as_deref() == Some("dump") {
         return telemetry::dump(state).await;
+    }
+
+    if mode.as_deref() == Some("threats") {
+        return telemetry::threats(state).await;
     }
 
     // Load everything the assistant needs.

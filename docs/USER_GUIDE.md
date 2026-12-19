@@ -91,6 +91,7 @@ sent anywhere. Only the recognized *text* goes to Claude. Spoken replies use Win
 |---|---|
 | `cargo run` | **Text mode** - type questions at a `you>` prompt. |
 | `cargo run -- voice` | **Voice mode** - hold the push-to-talk key and speak. |
+| `cargo run -- threats` | **Diagnostic** - records radar warning data and warning screens to `data/threats.txt`. |
 | `cargo run -- watch` | **Diagnostic** - prints cockpit switch values as you move them in DCS. |
 
 Start it before or after DCS; order doesn't matter.

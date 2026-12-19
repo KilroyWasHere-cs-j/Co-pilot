@@ -108,6 +108,50 @@ pub async fn dump(state: SharedState) -> Result<()> {
     }
 }
 
+/// Indicator ids of the displays that could show a threat warning: HUD, plus the head-down displays that carry the radar and RWR overlay.
+pub fn threat_ids(map: &ModuleMap) -> Vec<usize> {
+    map.indicators
+        .iter()
+        .enumerate()
+        .filter(|(_, path)| {
+            let p = path.to_lowercase();
+            ["hud", "init_hdd_"].iter().any(|k| p.contains(k))
+        })
+        .map(|(i, _)| i + 1)
+        .collect()
+}
+
+/// `cargo run -- threats`: writes everything threat-related to `data/threats.txt` whenever it changes,
+/// so we can learn what a missile launch or radar lock looks like. The screen shows only changes to the
+/// warning data and countermeasure counts.
+pub async fn threats(state: SharedState) -> Result<()> {
+    let mut file = std::fs::File::create("data/threats.txt")?;
+    println!("Recording threat data to data/threats.txt (Ctrl+C to quit)...");
+    let (mut last_full, mut last_short, mut warned) = (String::new(), String::new(), false);
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        let s = state.read().unwrap().clone();
+        if s.is_null() {
+            continue;
+        }
+        if !warned && s["exporter"].as_u64().unwrap_or(1) < 3 {
+            println!("DCS is running an old export script. Leave the mission or server and join again.");
+            warned = true;
+        }
+        let short = format!("tws={} snares={} sensor_export={}", s["tws"], s["snares"], s["sensor_export"]);
+        let full = format!("{short}\nind={}", s["ind"]);
+        if full == last_full {
+            continue;
+        }
+        writeln!(file, "--- t={} ---\n{full}", s["t"])?;
+        if short != last_short {
+            println!("t={} {short}", s["t"]);
+            last_short = short;
+        }
+        last_full = full;
+    }
+}
+
 /// The one-line screen summary of a sample: enough to see that data is flowing.
 fn dump_line(s: &Value) -> String {
     if s.is_null() {
@@ -141,6 +185,14 @@ fn dump_report(s: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn threat_screens_exist_in_the_real_module() {
+        let Ok(map) = ModuleMap::load() else { return };
+        let ids = threat_ids(&map);
+        println!("threat ids: {ids:?}");
+        assert_eq!(ids.len(), 6, "two HUDs and four head-down displays: {ids:?}");
+    }
     use crate::cni::CniLink;
     use crate::module_map::ModuleMap;
     use serde_json::json;
