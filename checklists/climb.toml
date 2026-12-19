@@ -1,0 +1,31 @@
+# Climb - a DRAFT written from general C-130 practice, not an official procedure. Edit to match yours.
+
+name = "Climb"
+draft = true
+description = "After takeoff and climb."
+
+[[items]]
+challenge = "Landing gear"
+response = "UP"
+source = "general practice, not from the manual"
+auto = [{ key = "cockpit.gear_lever", op = ">=", value = 0.99 }]
+
+[[items]]
+challenge = "Flaps"
+response = "UP"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Climb power"
+response = "Set"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Pressurization"
+response = "Checked"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Landing lights"
+response = "As required"
+source = "general practice, not from the manual"

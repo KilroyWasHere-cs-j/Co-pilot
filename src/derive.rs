@@ -74,6 +74,8 @@ pub fn apply(state: &mut Value, map: &ModuleMap) {
     nav::derive(state);
     drop_dead_engine_data(state);
 
+    crate::fuel::track(state);
+
     let Some(ind) = state.get("ind").and_then(Value::as_object).cloned() else { return };
 
     let mut gauges = Map::new();

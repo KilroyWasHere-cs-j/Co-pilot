@@ -1,0 +1,25 @@
+# Cruise - a DRAFT written from general C-130 practice, not an official procedure. Edit to match yours.
+
+name = "Cruise"
+draft = true
+description = "Level-off and cruise."
+
+[[items]]
+challenge = "Altimeters"
+response = "Set and crosschecked"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Fuel management"
+response = "Checked and balanced"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Pressurization"
+response = "Checked"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Engine instruments"
+response = "Checked"
+source = "general practice, not from the manual"

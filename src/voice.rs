@@ -26,6 +26,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::callouts::LOADMASTER;
 use crate::callouts::Callout;
 use crate::assistant::Assistant;
 
@@ -261,17 +262,23 @@ pub async fn transcribe(wav: &Path) -> Result<Option<String>> {
 /// Interrupting speech = killing that process; it is restarted on the next `say`.
 pub struct Speaker {
     child: Option<(Child, ChildStdin)>,
+    /// The second crew voice: another Piper voice if installed, else the Windows voice.
+    loadmaster: bool,
 }
 
 impl Speaker {
     pub fn new() -> Self {
-        Self { child: None }
+        Self { child: None, loadmaster: false }
+    }
+
+    pub fn loadmaster() -> Self {
+        Self { child: None, loadmaster: true }
     }
 
     /// Queue `text` to be spoken (returns immediately; speech happens in the background).
     pub async fn say(&mut self, text: &str) -> Result<()> {
         if self.child.is_none() {
-            self.child = Some(spawn_tts()?);
+            self.child = Some(spawn_tts(self.loadmaster)?);
         }
         // Claude is told not to use markdown, but strip the common symbols in case it does,
         // and flatten newlines because the helper treats each line as a separate utterance.
@@ -295,14 +302,15 @@ const PIPER_EXE: &str = "tools/piper/piper.exe";
 
 /// The Piper voice to use: `COPILOT_PIPER_VOICE` (path to an .onnx file), else the first .onnx in
 /// `dir`. A voice only works with its `.onnx.json` settings file beside it.
-fn piper_voice(dir: &Path) -> Option<PathBuf> {
+fn piper_voice(dir: &Path, loadmaster: bool) -> Option<PathBuf> {
     let usable = |p: &PathBuf| p.extension().is_some_and(|e| e == "onnx") && PathBuf::from(format!("{}.json", p.display())).exists();
-    if let Some(v) = std::env::var_os("COPILOT_PIPER_VOICE") {
+    let chosen = if loadmaster { "COPILOT_LOADMASTER_VOICE" } else { "COPILOT_PIPER_VOICE" };
+    if let Some(v) = std::env::var_os(chosen) {
         return Some(PathBuf::from(v)).filter(usable);
     }
     let mut found: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(usable).collect();
     found.sort();
-    found.into_iter().next()
+    found.into_iter().nth(usize::from(loadmaster))
 }
 
 /// PowerShell helper for Piper. Piper stays running (so the voice loads once), writes one .wav per
@@ -322,12 +330,12 @@ fn piper_script(exe: &Path, model: &Path, out_dir: &Path) -> String {
     )
 }
 
-fn spawn_tts() -> Result<(Child, ChildStdin)> {
+fn spawn_tts(loadmaster: bool) -> Result<(Child, ChildStdin)> {
     let exe = Path::new(PIPER_EXE);
-    let neural = exe.exists().then(|| piper_voice(Path::new("tools/models"))).flatten();
+    let neural = exe.exists().then(|| piper_voice(Path::new("tools/models"), loadmaster)).flatten();
     // Optional: COPILOT_VOICE="Microsoft Zira Desktop" picks a specific installed voice.
     // Single quotes in the name are doubled so they can't break out of the PowerShell string.
-    let select = match std::env::var("COPILOT_VOICE") {
+    let select = match std::env::var("COPILOT_VOICE").ok().filter(|_| !loadmaster).ok_or(()) {
         Ok(v) => format!("$s.SelectVoice('{}');", v.replace('\'', "''")),
         Err(_) => String::new(),
     };
@@ -387,7 +395,8 @@ mod tts_tests {
         std::fs::write(dir.join("a.onnx"), "").unwrap();
         std::fs::write(dir.join("b.onnx"), "").unwrap();
         std::fs::write(dir.join("b.onnx.json"), "").unwrap();
-        assert_eq!(piper_voice(&dir), Some(dir.join("b.onnx")));
+        assert_eq!(piper_voice(&dir, false), Some(dir.join("b.onnx")));
+        assert_eq!(piper_voice(&dir, true), None, "one voice installed: loadmaster uses Windows");
         let s = piper_script(Path::new("C:/it's/piper.exe"), &dir.join("b.onnx"), &dir);
         assert!(s.contains("it''s") && s.contains("--output_dir"), "{s}");
     }
@@ -408,6 +417,7 @@ pub async fn run(convo: &mut Assistant, mut callouts: UnboundedReceiver<Callout>
     let key = PttKey::from_env()?;
     let rec = Recorder::start()?;
     let mut tts = Speaker::new();
+    let mut loadmaster = Speaker::loadmaster();
     let wav: PathBuf = std::env::temp_dir().join("copilot_ptt.wav");
 
     println!("Voice mode. Hold [{}] to talk, release to send. Ctrl+C to quit.", key.name);
@@ -430,13 +440,22 @@ pub async fn run(convo: &mut Assistant, mut callouts: UnboundedReceiver<Callout>
             println!("[callout{}] {}", if c.urgent { "!" } else { "" }, c.text);
             if c.urgent {
                 tts.stop(); // warnings cut off whatever is being said
+                loadmaster.stop();
             }
-            let _ = tts.say(&c.text).await;
+            match c.text.strip_prefix(LOADMASTER) {
+                Some(line) => {
+                    let _ = loadmaster.say(line).await;
+                }
+                None => {
+                    let _ = tts.say(&c.text).await;
+                }
+            }
         }
 
         if down && !was_down {
             // Key just went down. Shut the co-pilot up (so it doesn't talk over you) and start recording.
             tts.stop();
+            loadmaster.stop();
             rec.begin();
             pressed_at = Instant::now();
             println!("[listening...]");

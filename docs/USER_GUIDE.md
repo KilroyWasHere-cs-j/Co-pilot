@@ -146,6 +146,27 @@ wording. Delete the file for a neutral co-pilot.
 
 ---
 
+### Fuel, debrief, mute and direct-to
+
+| Say | What happens |
+|---|---|
+| `how's our fuel` | Total, balance, burn rate and endurance |
+| `can we make the next waypoint` | Fuel left on arrival, against bingo if set |
+| `set bingo fuel 6000` | Calls "Bingo fuel" when the total drops through it |
+| `debrief` | Last landing (sink rate, speed, stability at 500 ft) and skipped checklist items |
+| `mute` / `unmute` | Stops, or restores, everything said without being asked. Also `be quiet` |
+| `go direct to W3` | Same as `CNI direct to W3`; you still confirm with `CNI execute` |
+
+The burn rate comes from how the fuel gauge falls, so it needs a minute or so of flight.
+
+**Extra callouts:** new leg as the waypoint sequences, bingo, tank imbalance, gear or flaps left out on climb-out,
+speed with the gear down or below 10,000 ft, and a **loadmaster** countdown when the active CNI leg's name contains
+CARP or DZ. The loadmaster uses a second Piper voice if you install one (`COPILOT_LOADMASTER_VOICE`), otherwise the
+Windows voice. The countdown and leg announcements from the CNI depend on LEGS page 1 having been up. Thresholds are
+in `callouts.toml`. None of these have been confirmed in the sim yet.
+
+**Muting silences warnings too**, including bingo and gear. Answers to your own questions still come through.
+
 ## 3. What to say
 
 **Systems questions** (answered from the manual, with page numbers when relevant)
@@ -211,6 +232,7 @@ default). Turn all callouts off with `callouts.toml: enabled = false`, or for on
 | `Electrical Power-Up` | Battery, ground power, generators. Verbal. |
 | `APU Start` | APU start sequence, power source and bleed. Verbal. |
 | `Engine Start 1` ... `Engine Start 4` | Per-engine start. Auto-checks the nacelle valve and the RUN position. |
+| `Climb`, `Cruise`, `Descent`, `After Landing` | General practice, **not from the manual**: edit to match how you fly. |
 | `Before Takeoff` | Minimal. Auto-checks all four engine switches in RUN. |
 | `Before Landing` | Gear lever and landing lights are auto-checked; flaps is verbal. |
 | `Engine Shutdown` | Auto-checks each engine switch in STOP, then the APU. |

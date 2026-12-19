@@ -21,6 +21,8 @@ use anyhow::Result;
 use crate::checklist::Runner;
 use crate::cli_brain::CliBrain;
 use crate::cni::{self, CniLink};
+use crate::debrief;
+use crate::fuel;
 use crate::intents::{self, Intent};
 use crate::nav;
 use crate::query_model::Conversation;
@@ -125,6 +127,17 @@ impl Assistant {
         }
         match intent {
             Intent::Nav(q) => nav::answer(q, &snap),
+            Intent::Fuel => fuel::report(&snap),
+            Intent::FuelToWaypoint => fuel::make_waypoint(&snap),
+            Intent::Debrief => debrief::report(&snap, &self.checklists.lock().unwrap().skipped),
+            Intent::Mute(on) => {
+                self.set_state("muted", serde_json::json!(on));
+                if on { "Going quiet. Say unmute when you want me back.".into() } else { "Back with you.".into() }
+            }
+            Intent::SetBingo(lb) => {
+                self.set_state("bingo_lb", serde_json::json!(lb));
+                format!("Bingo set, {lb} pounds.")
+            }
             Intent::Cni(keys) => self.press(&keys),
             Intent::CniDirect(ident) => self.cni_direct(&ident).await,
             Intent::Click(what) => match &self.cni {
@@ -133,6 +146,15 @@ impl Assistant {
             },
             checklist_intent => self.run_checklist_intent(checklist_intent, &snap),
         }
+    }
+
+    /// Puts a pilot setting in the shared state, where the callout monitor can see it.
+    fn set_state(&self, key: &str, value: serde_json::Value) {
+        let mut state = self.state.write().unwrap();
+        if !state.is_object() {
+            *state = serde_json::json!({});
+        }
+        state[key] = value;
     }
 
     /// The checklist-related intents. (Separate so the `Mutex` guard's scope is obvious.)

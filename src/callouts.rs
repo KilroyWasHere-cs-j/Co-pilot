@@ -55,6 +55,49 @@ pub struct Config {
     pub approach: ApproachCfg,
     pub takeoff: TakeoffCfg,
     pub navigation: NavCfg,
+    pub fuel: FuelCfg,
+    pub sanity: SanityCfg,
+    pub loadmaster: LoadmasterCfg,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct FuelCfg {
+    /// Call an imbalance when a tank pair differs by this many pounds.
+    pub imbalance_lb: f64,
+}
+impl Default for FuelCfg {
+    fn default() -> Self {
+        Self { imbalance_lb: 1500.0 }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SanityCfg {
+    /// Climbing through this radar altitude: check gear and flaps are up.
+    pub cleanup_agl_ft: f64,
+    /// Faster than this with the gear down.
+    pub gear_max_kt: f64,
+    /// Faster than this below 10,000 ft.
+    pub below_10k_kt: f64,
+}
+impl Default for SanityCfg {
+    fn default() -> Self {
+        Self { cleanup_agl_ft: 1500.0, gear_max_kt: 165.0, below_10k_kt: 260.0 }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct LoadmasterCfg {
+    /// Seconds-to-go calls for a waypoint whose name contains CARP or DZ.
+    pub drop_calls_s: Vec<f64>,
+}
+impl Default for LoadmasterCfg {
+    fn default() -> Self {
+        Self { drop_calls_s: vec![600.0, 360.0, 60.0, 30.0, 10.0] }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -94,7 +137,7 @@ pub struct TakeoffCfg {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: true, altitude: Default::default(), approach: Default::default(), takeoff: Default::default(), navigation: Default::default() }
+        Self { enabled: true, altitude: Default::default(), approach: Default::default(), takeoff: Default::default(), navigation: Default::default(), fuel: Default::default(), sanity: Default::default(), loadmaster: Default::default() }
     }
 }
 impl Default for AltitudeCfg {
@@ -129,6 +172,9 @@ impl Config {
 // Output type
 // ===========================================================================
 
+/// Callouts starting with this are spoken in the loadmaster's voice.
+pub const LOADMASTER: &str = "Loadmaster: ";
+
 /// One thing to say.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Callout {
@@ -159,7 +205,16 @@ struct Snap {
     /// Active waypoint number and distance to it (from the derived `nav` object).
     wpt: Option<u32>,
     wpt_nm: Option<f64>,
+    heading: Option<f64>,
+    /// Flap lever 0..1; 0 is taken as up.
+    flaps: Option<f64>,
+    total_fuel: Option<f64>,
+    bingo: Option<f64>,
+    imbalance_state: Value,
+    /// Active leg read off the CNI: name, course, distance, and seconds to go right now.
+    leg: Option<(String, f64, f64, Option<f64>)>,
 }
+
 
 impl Snap {
     /// Builds a snapshot from a telemetry packet. Returns `None` without a sim time.
@@ -174,6 +229,16 @@ impl Snap {
             gear_up: v.pointer("/cockpit/gear_lever").and_then(Value::as_f64).map(|g| g > 0.5),
             wpt: v.pointer("/nav/wpt").and_then(Value::as_u64).map(|w| w as u32),
             wpt_nm: v.pointer("/nav/dist_nm").and_then(Value::as_f64),
+            heading: v.pointer("/nav/bearing_deg").and_then(Value::as_f64),
+            flaps: v.pointer("/cockpit/flap_lever").and_then(Value::as_f64),
+            total_fuel: v.pointer("/gauge/total_fuel").and_then(Value::as_f64),
+            bingo: v.get("bingo_lb").and_then(Value::as_f64),
+            imbalance_state: serde_json::json!({"gauge": v.get("gauge")}),
+            leg: v.get("cni_leg").and_then(|l| {
+                let age = num("t")? - l["t"].as_f64()?;
+                let secs = l["secs"].as_f64().map(|s| s - age);
+                Some((l["name"].as_str()?.to_string(), l["course_deg"].as_f64()?, l["dist_nm"].as_f64()?, secs))
+            }),
         })
     }
 }
@@ -223,6 +288,10 @@ impl Monitor {
         self.passing_calls(&prev, &cur, &mut out);
         self.takeoff_calls(&prev, &cur, &mut out);
         self.nav_calls(&prev, &cur, &mut out);
+        self.sequence_calls(&prev, &cur, &mut out);
+        self.fuel_calls(&prev, &cur, &mut out);
+        self.sanity_calls(&prev, &cur, &mut out);
+        self.drop_calls(&prev, &cur, &mut out);
         out
     }
 
@@ -292,6 +361,77 @@ impl Monitor {
             if crossed_down(prev.wpt_nm, cur.wpt_nm, thr) && self.allow(format!("nav{w}_{thr}"), cur.t) {
                 let dist = if thr <= 1.0 { "one mile".to_string() } else { format!("{} miles", number_words_any(thr)) };
                 out.push(Callout { text: format!("Waypoint {w}, {dist}"), urgent: false });
+            }
+        }
+    }
+
+    /// Announces the new leg when the active waypoint changes (route), or the leg on the CNI does.
+    fn sequence_calls(&mut self, prev: &Snap, cur: &Snap, out: &mut Vec<Callout>) {
+        let text = match (prev.wpt, cur.wpt, &prev.leg, &cur.leg) {
+            (Some(a), Some(b), ..) if a != b => match (cur.heading, cur.wpt_nm) {
+                (Some(h), Some(d)) => Some(format!("Next waypoint {b}, heading {h:03.0}, {d:.0} miles")),
+                _ => Some(format!("Next waypoint {b}")),
+            },
+            (None, None, Some(a), Some(b)) if a.0 != b.0 => Some(format!("Next leg {}, course {:03.0}, {:.0} miles", b.0, b.1, b.2)),
+            _ => None,
+        };
+        if let Some(text) = text {
+            if self.allow(format!("seq{text}"), cur.t) {
+                out.push(Callout { text, urgent: false });
+            }
+        }
+    }
+
+    fn fuel_calls(&mut self, prev: &Snap, cur: &Snap, out: &mut Vec<Callout>) {
+        if cur.bingo.is_some_and(|b| crossed_down(prev.total_fuel, cur.total_fuel, b)) && self.allow("bingo".into(), cur.t) {
+            out.push(Callout { text: "Bingo fuel".into(), urgent: true });
+        }
+        let limit = self.cfg.fuel.imbalance_lb;
+        if crate::fuel::imbalance(&prev.imbalance_state, limit).is_none() {
+            if let Some(i) = crate::fuel::imbalance(&cur.imbalance_state, limit) {
+                if self.allow("imbalance".into(), cur.t) {
+                    out.push(Callout { text: format!("Fuel imbalance, {i}"), urgent: false });
+                }
+            }
+        }
+    }
+
+    /// Things a second pair of eyes catches: left-out gear or flaps, and too fast for where we are.
+    fn sanity_calls(&mut self, prev: &Snap, cur: &Snap, out: &mut Vec<Callout>) {
+        let c = self.cfg.sanity.clone();
+        let airborne = cur.agl_ft.is_some_and(|a| a > AIRBORNE_AGL_FT);
+        let gear_down = cur.gear_up == Some(false);
+        if crossed_up(prev.agl_ft, cur.agl_ft, c.cleanup_agl_ft) && cur.vs_fpm.is_some_and(|v| v > MIN_DESCENT_FPM) {
+            let mut left_out = Vec::new();
+            if gear_down {
+                left_out.push("gear's still down");
+            }
+            if cur.flaps.is_some_and(|f| f > 0.05) {
+                left_out.push("flaps are still out");
+            }
+            if !left_out.is_empty() && self.allow("cleanup".into(), cur.t) {
+                out.push(Callout { text: format!("Check, {}", left_out.join(" and ")), urgent: false });
+            }
+        }
+        if airborne && gear_down && crossed_up(prev.ias_kt, cur.ias_kt, c.gear_max_kt) && self.allow("gearspeed".into(), cur.t) {
+            out.push(Callout { text: "Watch your speed, gear's down".into(), urgent: true });
+        }
+        if airborne && cur.msl_ft.is_some_and(|m| m < 10000.0) && crossed_up(prev.ias_kt, cur.ias_kt, c.below_10k_kt) && self.allow("10kspeed".into(), cur.t) {
+            out.push(Callout { text: "Speed, we're below ten thousand".into(), urgent: false });
+        }
+    }
+
+    /// Loadmaster's countdown to a drop waypoint. It comes from the CNI leg time, so it is only as
+    /// fresh as the last look at LEGS page 1.
+    fn drop_calls(&mut self, prev: &Snap, cur: &Snap, out: &mut Vec<Callout>) {
+        let (Some((was, .., before)), Some((name, .., now))) = (&prev.leg, &cur.leg) else { return };
+        if was != name || !(name.contains("CARP") || name.contains("DZ")) {
+            return;
+        }
+        for thr in self.cfg.loadmaster.drop_calls_s.clone() {
+            if crossed_down(*before, *now, thr) && self.allow(format!("drop{name}{thr}"), cur.t) {
+                let left = if thr >= 120.0 { format!("{:.0} minutes", thr / 60.0) } else if thr == 60.0 { "One minute".into() } else { format!("{thr:.0} seconds") };
+                out.push(Callout { text: format!("{LOADMASTER}{left} to the drop"), urgent: thr <= 60.0 });
             }
         }
     }
@@ -381,6 +521,7 @@ pub fn spawn(state: SharedState, cfg: Config) -> UnboundedReceiver<Callout> {
     let (tx, rx) = unbounded_channel();
     tokio::spawn(async move {
         let mut monitor = Monitor::new(cfg);
+        let mut debrief = crate::debrief::Tracker::default();
         let mut last_t = f64::NAN; // sim time of the last packet we processed
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -392,7 +533,14 @@ pub fn spawn(state: SharedState, cfg: Config) -> UnboundedReceiver<Callout> {
                 continue;
             }
             last_t = t;
-            for c in monitor.update(&packet) {
+            if let Some(report) = debrief.update(&packet) {
+                if let Some(o) = state.write().unwrap().as_object_mut() {
+                    o.insert("debrief".into(), report);
+                }
+            }
+            // The rules keep running while muted, so unmuting doesn't replay old crossings.
+            let muted = packet["muted"] == true;
+            for c in monitor.update(&packet).into_iter().filter(|_| !muted) {
                 if tx.send(c).is_err() {
                     return; // receiver dropped: program is shutting down
                 }
@@ -427,6 +575,21 @@ mod tests {
     fn run(packets: &[Value]) -> Vec<Callout> {
         let mut m = Monitor::new(Config::default());
         packets.iter().flat_map(|p| m.update(p)).collect()
+    }
+
+    #[test]
+    fn gear_left_down_on_climb_out_is_called() {
+        let out = run(&[pkt(0.0, 1400.0, 3000.0, 140.0, 1500.0, 0.0), pkt(0.25, 1510.0, 3110.0, 140.0, 1500.0, 0.0)]);
+        assert_eq!(out, vec![Callout { text: "Check, gear's still down".into(), urgent: false }]);
+    }
+
+    #[test]
+    fn sequencing_bingo_and_drop_countdown_are_called() {
+        let leg = |name: &str, secs: u32, t: f64| json!({"name": name, "course_deg": 88.0, "dist_nm": 3.0, "secs": secs, "t": t});
+        let p = |t: f64, fuel: f64, l: Value| json!({"t": t, "bingo_lb": 6000.0, "gauge": {"total_fuel": fuel}, "cni_leg": l});
+        let out = run(&[p(0.0, 6010.0, leg("CARP1", 61, 0.0)), p(2.0, 5990.0, leg("CARP1", 61, 0.0)), p(3.0, 5990.0, leg("W3", 500, 3.0))]);
+        let said: Vec<&str> = out.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(said, ["Bingo fuel", "Loadmaster: One minute to the drop", "Next leg W3, course 088, 3 miles"]);
     }
 
     #[test]
@@ -517,7 +680,8 @@ mod tests {
         let texts: Vec<_> = out.iter().map(|c| c.text.as_str()).collect();
         assert_eq!(texts, ["Waypoint 3, ten miles", "Waypoint 3, one mile"]);
         // Sequencing to the next waypoint (a big jump in distance, new number) must not trigger anything.
-        assert!(run(&[p(0.0, 3, 0.4), p(0.25, 4, 8.0), p(0.5, 4, 7.9)]).is_empty());
+        let changed = run(&[p(0.0, 3, 0.4), p(0.25, 4, 8.0), p(0.5, 4, 7.9)]);
+        assert_eq!(changed.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["Next waypoint 4"], "sequencing only, no distance call");
     }
 
     #[test]

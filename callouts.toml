@@ -31,6 +31,22 @@ alive_kt = 80
 # v1_kt = 105
 # vr_kt = 110
 
+[fuel]
+# Call an imbalance when a left/right tank pair differs by this many pounds.
+# Bingo fuel is set by voice: "set bingo fuel 6000".
+imbalance_lb = 1500
+
+[sanity]
+# Climbing through this radar altitude with gear or flaps still out.
+cleanup_agl_ft = 1500
+# Faster than this with the gear down, or below 10,000 ft. Preferences, not manual limits.
+gear_max_kt = 165
+below_10k_kt = 260
+
+[loadmaster]
+# Seconds-to-go calls when the active CNI leg's name contains CARP or DZ.
+drop_calls_s = [600, 360, 60, 30, 10]
+
 [navigation]
 # Called when the distance to the active waypoint falls through these values (nautical miles).
 # Uses the mission route (see docs/TECHNICAL.md section 12).

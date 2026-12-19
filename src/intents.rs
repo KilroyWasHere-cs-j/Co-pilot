@@ -40,6 +40,15 @@ pub enum Intent {
     CniDirect(String),
     /// "click <control name>": operate a cockpit switch.
     Click(String),
+    /// "How's our fuel?"
+    Fuel,
+    /// "Can we make the next waypoint?"
+    FuelToWaypoint,
+    /// "Set bingo fuel 6000", in pounds.
+    SetBingo(u32),
+    Debrief,
+    /// Silence (true) or allow (false) everything said unprompted.
+    Mute(bool),
 }
 
 /// Lowercase, strip punctuation, turn number words into digits ("three" -> "3").
@@ -119,6 +128,32 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
         }
     }
 
+    // ---- Mute: the whole utterance must be the command ----------------------
+    match joined.strip_prefix("copilot ").or_else(|| joined.strip_prefix("co pilot ")).unwrap_or(&joined) {
+        "mute" | "quiet" | "be quiet" | "shut up" | "quiet please" | "stop talking" | "zip it" => return Some(Intent::Mute(true)),
+        "unmute" | "un mute" | "you can talk" | "you can talk again" | "speak up" => return Some(Intent::Mute(false)),
+        _ => {}
+    }
+
+    // ---- Fuel and debrief ---------------------------------------------------
+    if has("bingo") && has("set") {
+        return parse_pounds(&w).map(Intent::SetBingo);
+    }
+    if joined.contains("make the next waypoint") || joined.contains("make it to the next waypoint") || (has("enough") && has("fuel")) {
+        return Some(Intent::FuelToWaypoint);
+    }
+    if ["fuel state", "fuel status", "fuel report", "how s our fuel", "how s the fuel", "how much fuel", "what s our fuel"].iter().any(|p| joined.contains(p)) {
+        return Some(Intent::Fuel);
+    }
+    if joined == "debrief" || joined == "debrief me" || joined.contains("give me a debrief") || joined.contains("how was that landing") {
+        return Some(Intent::Debrief);
+    }
+    // "go direct to W3": same as "CNI direct to W3". EXEC is still a separate command.
+    let direct = w.strip_prefix(&["go".to_string()][..]).unwrap_or(&w);
+    if direct.len() > 2 && direct[0] == "direct" && direct[1] == "to" {
+        return Some(Intent::CniDirect(direct[2..].concat().to_uppercase()));
+    }
+
     // ---- Navigation questions (instant, from route + position) --------------
     if let Some(q) = parse_nav(&w) {
         return Some(Intent::Nav(q));
@@ -136,6 +171,13 @@ pub fn parse(text: &str, runner: &Runner) -> Option<Intent> {
         return match_checklist(&w, &runner.names());
     }
     None
+}
+
+/// The number in "6000", "6,000" (split into "6","000") or "6 thousand".
+fn parse_pounds(w: &[String]) -> Option<u32> {
+    let digits: String = w.iter().filter(|x| x.chars().all(|c| c.is_ascii_digit())).cloned().collect();
+    let n: u32 = digits.parse().ok()?;
+    Some(if w.iter().any(|x| x == "thousand") && n < 1000 { n * 1000 } else { n })
 }
 
 /// Recognizes navigation questions: "how far to the next waypoint", "what's my ETA", "what heading to the
@@ -268,6 +310,26 @@ mod tests {
         match parse("run the engine start checklist", &idle()) {
             Some(Intent::Which(c)) => assert_eq!(c.len(), 4),
             other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn fuel_debrief_direct_mute_and_phase_checklists() {
+        let r = idle();
+        for said in ["set bingo fuel 6000", "set bingo to 6,000", "set bingo six thousand"] {
+            assert_eq!(parse(said, &r), Some(Intent::SetBingo(6000)), "{said}");
+        }
+        assert_eq!(parse("how's our fuel?", &r), Some(Intent::Fuel));
+        assert_eq!(parse("can we make the next waypoint", &r), Some(Intent::FuelToWaypoint));
+        assert_eq!(parse("debrief", &r), Some(Intent::Debrief));
+        assert_eq!(parse("go direct to W 3", &r), Some(Intent::CniDirect("W3".into())));
+        for said in ["mute", "Be quiet.", "copilot, shut up"] {
+            assert_eq!(parse(said, &r), Some(Intent::Mute(true)), "{said}");
+        }
+        assert_eq!(parse("unmute", &r), Some(Intent::Mute(false)));
+        assert_eq!(parse("how do I mute the radio", &r), None);
+        for name in ["Climb", "Cruise", "Descent", "After Landing", "Before Landing"] {
+            assert_eq!(parse(&format!("run the {name} checklist"), &r), Some(Intent::Start(name.into())), "{name}");
         }
     }
 

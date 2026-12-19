@@ -1,0 +1,31 @@
+# After Landing - a DRAFT written from general C-130 practice, not an official procedure. Edit to match yours.
+
+name = "After Landing"
+draft = true
+description = "Once clear of the runway."
+
+[[items]]
+challenge = "Flaps"
+response = "UP"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Landing lights"
+response = "OFF"
+source = "general practice, not from the manual"
+auto = [{ key = "cockpit.landing_left", op = "<=", value = 0.01 }, { key = "cockpit.landing_right", op = "<=", value = 0.01 }]
+
+[[items]]
+challenge = "Pitot heat"
+response = "OFF"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Transponder"
+response = "Standby"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "APU"
+response = "As required"
+source = "general practice, not from the manual"

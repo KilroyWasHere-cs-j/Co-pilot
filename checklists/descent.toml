@@ -1,0 +1,30 @@
+# Descent - a DRAFT written from general C-130 practice, not an official procedure. Edit to match yours.
+
+name = "Descent"
+draft = true
+description = "Before and during descent."
+
+[[items]]
+challenge = "Approach briefing"
+response = "Complete"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Altimeters"
+response = "Set"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Landing data"
+response = "Checked"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Pressurization"
+response = "Set for landing"
+source = "general practice, not from the manual"
+
+[[items]]
+challenge = "Crew"
+response = "Briefed and seated"
+source = "general practice, not from the manual"

@@ -31,6 +31,8 @@ mod checklist;
 mod cli_brain;
 mod cni;
 mod controls;
+mod debrief;
+mod fuel;
 mod derive;
 mod intents;
 mod knowledge;

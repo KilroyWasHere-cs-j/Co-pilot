@@ -180,11 +180,13 @@ struct Active {
 pub struct Runner {
     lists: Vec<Checklist>,
     active: Option<Active>,
+    /// Items skipped since start-up, as "Climb: Flaps", for the debrief.
+    pub skipped: Vec<String>,
 }
 
 impl Runner {
     pub fn new(lists: Vec<Checklist>) -> Self {
-        Self { lists, active: None }
+        Self { lists, active: None, skipped: Vec::new() }
     }
 
     /// Is a checklist currently running? (Used to decide whether "check"/"skip" mean anything.)
@@ -252,6 +254,9 @@ impl Runner {
         let a = self.active.as_mut().context("no active checklist")?;
         let item = &self.lists[a.list].items[a.next];
         a.log.push(format!("{} {}", if skipped { "SKIPPED" } else { "done" }, item.challenge));
+        if skipped {
+            self.skipped.push(format!("{}: {}", self.lists[a.list].name, item.challenge));
+        }
         a.next += 1;
         Ok(self.advance(state))
     }
@@ -413,7 +418,7 @@ mod tests {
     #[test]
     fn telemetry_disagreement_is_flagged() {
         let mut r = runner();
-        let s = r.start("landing", &json!({"cockpit": {"gear_lever": 1.0}})).unwrap();
+        let s = r.start("before landing", &json!({"cockpit": {"gear_lever": 1.0}})).unwrap();
         assert!(s.llm.contains("TELEMETRY DISAGREES"), "{s:?}");
         assert!(s.spoken.contains("Cockpit shows otherwise"), "{s:?}");
     }
@@ -474,7 +479,7 @@ mod tests {
     #[test]
     fn missing_key_falls_back_to_verbal() {
         let mut r = runner();
-        let s = r.start("landing", &Value::Null).unwrap();
+        let s = r.start("before landing", &Value::Null).unwrap();
         assert!(s.llm.contains("Landing gear") && !s.llm.contains("DISAGREES"), "{s:?}");
         assert!(!s.spoken.contains("otherwise"));
     }
