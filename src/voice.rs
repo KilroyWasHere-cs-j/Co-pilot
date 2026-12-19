@@ -251,7 +251,7 @@ pub async fn transcribe(wav: &Path) -> Result<Option<String>> {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Text-to-speech (persistent PowerShell + System.Speech)
+// 5. Text-to-speech (persistent PowerShell: Piper if installed, else Windows System.Speech)
 // ---------------------------------------------------------------------------
 
 /// Speaks text aloud.
@@ -290,7 +290,41 @@ impl Speaker {
     }
 }
 
+/// Piper (a free neural voice that runs locally) sounds far more natural than the Windows voices.
+const PIPER_EXE: &str = "tools/piper/piper.exe";
+
+/// The Piper voice to use: `COPILOT_PIPER_VOICE` (path to an .onnx file), else the first .onnx in
+/// `dir`. A voice only works with its `.onnx.json` settings file beside it.
+fn piper_voice(dir: &Path) -> Option<PathBuf> {
+    let usable = |p: &PathBuf| p.extension().is_some_and(|e| e == "onnx") && PathBuf::from(format!("{}.json", p.display())).exists();
+    if let Some(v) = std::env::var_os("COPILOT_PIPER_VOICE") {
+        return Some(PathBuf::from(v)).filter(usable);
+    }
+    let mut found: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(usable).collect();
+    found.sort();
+    found.into_iter().next()
+}
+
+/// PowerShell helper for Piper. Piper stays running (so the voice loads once), writes one .wav per
+/// input line and prints its path, which we play. Killing PowerShell stops playback, and Piper
+/// exits when its input closes.
+fn piper_script(exe: &Path, model: &Path, out_dir: &Path) -> String {
+    let q = |p: &Path| p.display().to_string().replace('\'', "''");
+    format!(
+        "$i = New-Object System.Diagnostics.ProcessStartInfo; $i.FileName = '{}'; \
+         $i.Arguments = '--model \"{}\" --output_dir \"{}\"'; $i.UseShellExecute = $false; \
+         $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; \
+         $p = [System.Diagnostics.Process]::Start($i); \
+         while (($l = [Console]::In.ReadLine()) -ne $null) {{ if ($l.Trim()) {{ \
+         $p.StandardInput.WriteLine($l); $p.StandardInput.Flush(); $w = $p.StandardOutput.ReadLine(); \
+         (New-Object System.Media.SoundPlayer $w).PlaySync(); Remove-Item $w }} }}",
+        q(exe), q(model), q(out_dir)
+    )
+}
+
 fn spawn_tts() -> Result<(Child, ChildStdin)> {
+    let exe = Path::new(PIPER_EXE);
+    let neural = exe.exists().then(|| piper_voice(Path::new("tools/models"))).flatten();
     // Optional: COPILOT_VOICE="Microsoft Zira Desktop" picks a specific installed voice.
     // Single quotes in the name are doubled so they can't break out of the PowerShell string.
     let select = match std::env::var("COPILOT_VOICE") {
@@ -298,11 +332,19 @@ fn spawn_tts() -> Result<(Child, ChildStdin)> {
         Err(_) => String::new(),
     };
     // The whole helper program: speak every line we receive on stdin until it closes.
-    let script = format!(
-        "Add-Type -AssemblyName System.Speech; \
-         $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; {select} \
-         while (($l = [Console]::In.ReadLine()) -ne $null) {{ if ($l.Trim()) {{ $s.Speak($l) }} }}"
-    );
+    let script = if let Some(model) = neural {
+        let out_dir = std::env::temp_dir().join("copilot_tts");
+        std::fs::create_dir_all(&out_dir).context("creating the speech temp folder")?;
+        // Piper needs a full path: its own folder holds the data files it loads.
+        let full = |p: &Path| std::path::absolute(p).context("resolving a voice path");
+        piper_script(&full(exe)?, &full(&model)?, &out_dir)
+    } else {
+        format!(
+            "Add-Type -AssemblyName System.Speech; \
+             $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; {select} \
+             while (($l = [Console]::In.ReadLine()) -ne $null) {{ if ($l.Trim()) {{ $s.Speak($l) }} }}"
+        )
+    };
     let mut child = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .stdin(Stdio::piped())
@@ -313,6 +355,23 @@ fn spawn_tts() -> Result<(Child, ChildStdin)> {
         .context("could not start PowerShell for text-to-speech")?;
     let stdin = child.stdin.take().context("no stdin on tts process")?;
     Ok((child, stdin))
+}
+
+#[cfg(test)]
+mod tts_tests {
+    use super::*;
+
+    #[test]
+    fn picks_a_piper_voice_only_with_its_settings_file() {
+        let dir = std::env::temp_dir().join("copilot_voice_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.onnx"), "").unwrap();
+        std::fs::write(dir.join("b.onnx"), "").unwrap();
+        std::fs::write(dir.join("b.onnx.json"), "").unwrap();
+        assert_eq!(piper_voice(&dir), Some(dir.join("b.onnx")));
+        let s = piper_script(Path::new("C:/it's/piper.exe"), &dir.join("b.onnx"), &dir);
+        assert!(s.contains("it''s") && s.contains("--output_dir"), "{s}");
+    }
 }
 
 // ---------------------------------------------------------------------------

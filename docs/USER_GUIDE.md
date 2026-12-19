@@ -111,7 +111,20 @@ $env:COPILOT_PTT_KEY = "f13"      # also: lctrl rshift lshift ralt lalt capslock
 don't exist on normal keyboards, so they never clash with DCS commands), then set `COPILOT_PTT_KEY=f13`.
 The key is read globally, so it works while DCS has focus.
 
-Pick a different voice (list yours with the command below):
+**A more natural voice (optional).** [Piper](https://github.com/rhasspy/piper) is a free voice that runs on your
+PC. It is used automatically when these files are present (about 85 MB in all):
+
+```powershell
+Invoke-WebRequest https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip -OutFile tools\piper.zip
+Expand-Archive tools\piper.zip tools
+$v = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx"
+Invoke-WebRequest $v -OutFile tools\models\en_US-ryan-medium.onnx
+Invoke-WebRequest "$v.json" -OutFile tools\models\en_US-ryan-medium.onnx.json
+```
+
+To use another voice, set `$env:COPILOT_PIPER_VOICE` to its `.onnx` file.
+
+Without Piper, pick a different Windows voice (list yours with the command below):
 
 ```powershell
 Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).GetInstalledVoices() | % { $_.VoiceInfo.Name }
