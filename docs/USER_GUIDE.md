@@ -117,7 +117,7 @@ PC. It is used automatically when these files are present (about 85 MB in all):
 ```powershell
 Invoke-WebRequest https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip -OutFile tools\piper.zip
 Expand-Archive tools\piper.zip tools
-$v = "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx"
+$v = "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx"
 Invoke-WebRequest $v -OutFile tools\models\en_US-ryan-medium.onnx
 Invoke-WebRequest "$v.json" -OutFile tools\models\en_US-ryan-medium.onnx.json
 ```
