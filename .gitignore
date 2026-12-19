@@ -1,3 +1,6 @@
 /target
 /data/*.txt
 /tools/
+
+# Purchased module manuals: never commit or publish.
+/module_manuals/
