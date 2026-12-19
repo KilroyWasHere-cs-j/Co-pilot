@@ -242,6 +242,13 @@ With DCS running, the co-pilot speaks up on its own (voice mode) or prints `[CAL
 | Passing 10,000 ft (up or down) | "Passing ten thousand" | normal |
 | Takeoff roll through 80 kt | "80 knots, airspeed alive" | normal |
 | Takeoff roll through V1 / Vr *(only if you set them)* | "V one" / "Rotate" | urgent |
+| Active waypoint or CNI leg changes | "Next waypoint 4, heading 090, 42 miles" | normal |
+| Total fuel drops through bingo *(after you set it)* | "Bingo fuel" | **urgent** |
+| A tank pair differs by 1500 lb | "Fuel imbalance, outboard mains, left heavy by 1600" | normal |
+| Climbing through 1500 ft with gear or flaps out | "Check, gear's still down" | normal |
+| Over 165 kt with the gear down | "Watch your speed, gear's down" | **urgent** |
+| Over 260 kt below 10,000 ft | "Speed, we're below ten thousand" | normal |
+| Countdown to a CNI leg named CARP or DZ | "Loadmaster: One minute to the drop" | urgent at 60 s and under |
 
 **Urgent** calls interrupt whatever is being said; normal ones wait their turn. The co-pilot stays quiet
 while you hold the push-to-talk key.
@@ -310,22 +317,23 @@ back as zero), so engine items are confirmed by voice.
 
 - **Confirmed in DCS:** switch positions, aircraft position, overhead gauges, CNI screen reading, and distance to
   the active waypoint from the LEGS page.
-- **Not yet confirmed in DCS:** CNI key presses, "CNI direct to", switch clicking, callouts and voice.
+- **Not yet confirmed in DCS:** CNI key presses, "CNI direct to", switch clicking, autopilot, flaps,
+  pressurization and air conditioning, and callouts.
 - **Not working:** engine NG / NP / MGT come back as zero.
 - **Calibrate with `watch`.** The nacelle-valve values and the flap lever mapping are *inferred*. Flip those
   switches in the cockpit and compare the printed values with the ones in `checklists/*.toml`.
 - **Seeing what DCS sends:** close the co-pilot and run `cargo run -- dump`.
-$1 the mission route** when the sim provides one. Without it (seen on a multiplayer server),
+- **Navigation follows the mission route** when the sim provides one. Without it (seen on a multiplayer server),
   distance, course and time come from LEGS page 1 on the pilot's CNI, as of the last time it was on screen.
 - **Only some checklist items verify themselves** (engine start completion, APU RPM); the rest are spoken confirmations.
 - **Callouts are only as good as the data.** They need radar altitude and the gear lever value from the export
   script; if DCS doesn't supply them the related callouts never fire.
-$1 at a time.** While the co-pilot is thinking (a few seconds), a new key press is ignored.
+- **One question at a time.** While the co-pilot is thinking (a few seconds), a new key press is ignored.
 - **It can be wrong.** It's told never to invent numbers and to say so when the manual doesn't cover
   something, but always verify against the manual for anything important.
 - **Plan usage.** Each free-form question is one Claude Code run against your plan (last 4 exchanges are replayed
   as context). Checklist commands and callouts are free.
-$1. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Fix |
 |---|---|

@@ -41,15 +41,21 @@ Design principles:
 
 | Path | Purpose |
 |---|---|
-| `src/main.rs` | Entry point; mode selection (`text` / `voice` / `watch`). |
+| `src/main.rs` | Entry point; mode selection (`text` / `voice` / `watch` / `dump` / `threats`). |
 | `src/telemetry.rs` | UDP listener -> `SharedState`; `watch` diagnostic. |
-| `src/knowledge.rs` | Manual loader + keyword search. |
+| `src/knowledge.rs` | Manual loader + BM25 search. |
 | `src/callouts.rs` | Proactive callouts: config, pure `Monitor` state machine, background task, tests. |
 | `src/checklist.rs` | Checklist loading, rule evaluation, `Runner` state machine, tests. |
 | `src/query_model.rs` | Claude API client, tool definitions, tool dispatch, tool-use loop. |
 | `src/voice.rs` | Push-to-talk, mic capture, whisper subprocess, TTS subprocess, voice loop. |
 | `lua/copilot_export.lua` | DCS-side exporter. Installed into the user's Saved Games. |
+| `src/assistant.rs`, `src/intents.rs` | Routes what was said: rule-matched command, or the AI. |
+| `src/cli_brain.rs` | Claude Code CLI backend, prompt building, personality. |
+| `src/cni.rs`, `src/controls.rs`, `src/autopilot.rs` | Sending to the aircraft: CNI keys, switches, autopilot phrases. |
+| `src/module_map.rs` | Device, command and indicator ids read from the module's Lua. |
+| `src/derive.rs`, `src/nav.rs`, `src/fuel.rs`, `src/debrief.rs` | Values worked out from telemetry. |
 | `checklists/*.toml` | Checklist data. |
+| `personality.md`, `acknowledgements.txt` | Editable tone and "standby" lines. |
 | `callouts.toml` | Callout thresholds (optional; defaults built in). |
 | `data/c130j_manual.txt` | Generated from the PDF (gitignored). |
 | `tools/` | Downloaded whisper.cpp + model (gitignored). |
@@ -222,6 +228,22 @@ polling, and TTS child were compiled but **not yet exercised on real hardware**.
 | Joystick PTT | Replace `is_down` with a DirectInput/XInput poll. |
 
 > Planned and not-yet-built work is tracked in [WISHLIST.md](WISHLIST.md).
+
+### Later additions
+
+* **Speech:** Piper (`tools/piper`, voice in `tools/models`) if present, else Windows System.Speech. Callouts
+  starting `Loadmaster: ` go to a second speaker. A random acknowledgement plays if an answer takes over 400 ms.
+* **Pilot settings** (`muted`, `bingo_lb`) and derived records (`debrief`, `fuel_burn_pph`, `cni_leg`) live in
+  the shared state; DCS never sends those keys, so the telemetry merge keeps them.
+* **Fuel burn** comes from the fall of the total-fuel gauge over 60 to 180 s; engine fuel flow isn't readable.
+* **Autopilot** phrases match whole utterances and press the module's own bindings. Engage is checked against
+  cockpit arg 52 (`ap_engage`). Mode buttons toggle and their lights are not read.
+* **Flaps** send a position to `MECH_INTERFACE.flap_axis` and read `flap_lever` back. Whether the lever takes an
+  absolute position is unconfirmed.
+* **Extra controls** without key bindings (temperatures, outflow valve, landing altitude, pressurization rate) are
+  listed in `controls.rs` (`EXTRA`). Emergency depressurize is excluded.
+* **Threat recorder** (`threats` mode): the Lua always sends `tws`, `snares` and `sensor_export`; the recorder
+  watches the HUD and head-down display indicators and writes changes to `data/threats.txt`.
 
 ## 9. Known issues / risks
 
@@ -396,7 +418,7 @@ uses the active leg read from LEGS page 1 on the pilot's CNI (`cni_legs`), remem
   unclear names press nothing.
 * The Lua sends `"exporter":2` in telemetry. Without it the co-pilot says DCS is running an old script instead of
   pretending to press anything.
-$1* `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
+* `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
 
 ### First live session (startup to taxi)
 Worked: telemetry, switch positions, position, CNI screen text, overhead gauges (once the indicator parser
@@ -408,4 +430,5 @@ and the CNI pages do not split into 29 blocks, so the first "CNI direct to" stop
 2. `performClickableAction` working from the export environment, and the key pacing.
 3. `LoGetRoute` field names (the Lua accepts a few shapes).
 4. Engine parameter names and scale (watch `dump` while starting an engine).
-5. "CNI direct to" and "click" in the live sim.
+5. "CNI direct to", "click", autopilot, flaps and air controls in the live sim.
+6. What `LoGetTWSInfo` and the warning displays report under threat.

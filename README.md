@@ -11,13 +11,18 @@ An AI right-seat co-pilot for the **DCS World C-130J**, written in Rust. Type to
 |---|---|
 | Reading switches, position, overhead gauges and the CNI-MU screen | Works in the sim |
 | Distance, course and time to the active waypoint | Works in the sim |
-| Spoken-style checklists that check your switches | Built, partly verifiable from the sim |
-| Questions answered from your copy of the module manual | Built |
-| Callouts (altitudes, 80 knots, waypoint distance) | Built, not confirmed in the sim |
-| Voice (push-to-talk and spoken replies) | Built, not confirmed |
+| Checklists that check your switches | Built, partly verifiable from the sim |
+| Questions answered from your copy of the module manual | Works |
+| Voice (push-to-talk and spoken replies) | Works |
+| Callouts (altitude, fuel, waypoints, gear and speed, loadmaster) | Built, not confirmed in the sim |
+| Fuel report, debrief, mute | Built, not confirmed in the sim |
+| Autopilot, flaps, pressurization and air conditioning | Built, **not yet confirmed in the sim** |
+| Threat recorder | Built, not yet run |
 | Clicking cockpit switches, pressing CNI keys, "CNI direct to" | Built, **not yet confirmed in the sim** |
 | Engine NG / NP / MGT | Not readable (DCS returns zero) |
-| Moving waypoints, CARP setup, autopilot | Planned |
+| Moving waypoints, CARP setup, threat calls | Planned |
+
+Engines, radios and defensive systems are the pilot's job.
 
 ## What you can say
 
