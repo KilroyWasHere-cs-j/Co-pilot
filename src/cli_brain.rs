@@ -69,7 +69,7 @@ pub fn personality() -> String {
 const HISTORY_PAIRS: usize = 4;
 /// Pages of manual text to include, and the cap on each page's length (keeps prompts, and
 /// therefore latency and plan usage, small).
-const MANUAL_PAGES: usize = 2;
+const MANUAL_PAGES: usize = 4;
 const PAGE_CHARS: usize = 3500;
 /// Give up on a single `claude` run after this long.
 const TIMEOUT: Duration = Duration::from_secs(60);

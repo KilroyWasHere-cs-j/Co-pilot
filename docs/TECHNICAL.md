@@ -183,10 +183,9 @@ against the real files in `checklists/`.
 
 ## 6. Manual search (`knowledge.rs`)
 
-`pdftotext -layout` output split on `\x0c` -> one string per page. Score per page =
-`10 * (#distinct query terms present) + (term occurrences / sqrt(page word count))`, terms of 3+ letters.
-Weakness: no synonyms/stemming ("start" vs "starting" are different tokens). Upgrade path: embeddings or
-BM25 in this one file; the `search(&str, usize) -> Vec<String>` signature can stay.
+One page per form feed. BM25 ranking with light stemming, a small table mapping pilot phrasing to manual wording
+(`SYNONYMS`), and contents pages left out. The CLI backend sends the best 4 pages (each capped in length); the API
+backend asks for 3 per search. When a question finds the wrong pages, add the phrasing to `SYNONYMS`.
 
 ## 7. Voice pipeline (`voice.rs`)
 
@@ -229,7 +228,7 @@ polling, and TTS child were compiled but **not yet exercised on real hardware**.
 - Sending to the sim (CNI keys, switch clicks) is unconfirmed in a live session; `LoGetMechInfo` may not support the C-130J.
 - Nacelle-valve and flap values inferred, not observed.
 - Conversation history is unbounded.
-- Manual search is purely lexical.
+- Manual search is lexical: wording far from the manual's can still miss.
 - Voice loop is half-duplex and single-threaded.
 - API key is read from the environment only; there is no retry/backoff on API errors.
 

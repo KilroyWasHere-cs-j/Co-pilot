@@ -4,12 +4,10 @@
 //! separates pages with a form-feed character (`\x0c`), so splitting on it gives
 //! us one string per page and a free page number for citations.
 //!
-//! Search is a simple keyword scorer - no AI or embeddings. That is deliberately
-//! basic: it is fast, has no dependencies, and Claude compensates by choosing good
-//! search words and calling `search_manual` more than once when needed. If recall
-//! turns out to be poor, this is the one file to swap for a smarter retriever.
+//! Search is a keyword ranker (BM25), no AI or embeddings: fast and dependency-free. If recall turns out
+//! to be poor, this is the one file to swap for a smarter retriever.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use anyhow::Result;
 
@@ -30,31 +28,63 @@ impl Manual {
     /// Returns up to `k` best-matching pages, each formatted `"[page N]\n<text>"`
     /// so Claude can cite the page number.
     ///
-    /// Scoring per page:
-    ///   score = 10 * (how many DIFFERENT query words appear)
-    ///         + (total occurrences of query words / sqrt(page length))
-    /// The first term dominates, so a page containing *all* the search words beats a
-    /// page that repeats one word many times. The second term breaks ties, and the
-    /// sqrt keeps very long pages from winning just by being long.
+    /// Ranking is BM25: a rare word ("intc") counts for much more than a common one ("next"),
+    /// repeats count less and less, and long pages don't win just by being long. Words are
+    /// stemmed, pilot phrasing is expanded to the manual's wording (see [`SYNONYMS`]), and
+    /// contents pages are left out.
     pub fn search(&self, query: &str, k: usize) -> Vec<String> {
-        // Query words of 3+ letters only; this drops noise like "to", "of", "is".
-        let terms: HashSet<String> = tokenize(query).into_iter().filter(|t| t.len() > 2 && !STOPWORDS.contains(&t.as_str())).collect();
+        const K1: f32 = 1.2;
+        const B: f32 = 0.75;
 
-        let mut scored: Vec<(f32, usize)> = self
+        // Each term with its weight: the pilot's own words 1.0, added synonyms a bit less.
+        let said: Vec<String> = tokenize(query).into_iter().filter(|t| t.len() > 2 && !STOPWORDS.contains(&t.as_str())).collect();
+        let mut terms: HashMap<String, f32> = HashMap::new();
+        for word in &said {
+            for (from, to) in SYNONYMS {
+                if stem(word) == stem(from) {
+                    for t in *to {
+                        terms.entry(stem(t)).or_insert(0.8);
+                    }
+                }
+            }
+        }
+        terms.extend(said.iter().map(|w| (stem(w), 1.0)));
+
+        let pages: Vec<(usize, Vec<String>)> = self
             .pages
             .iter()
             .enumerate()
-            .map(|(i, page)| {
-                let words = tokenize(page);
-                let hits = words.iter().filter(|w| terms.contains(*w)).count() as f32;
-                let distinct = terms.iter().filter(|t| words.contains(t)).count() as f32;
-                (distinct * 10.0 + hits / (words.len().max(1) as f32).sqrt(), i)
+            .filter(|(_, p)| !p.contains("..........")) // contents and index pages
+            .map(|(i, p)| (i, tokenize(p).iter().map(|w| stem(w)).collect()))
+            .collect();
+        let average = pages.iter().map(|(_, w)| w.len()).sum::<usize>() as f32 / pages.len().max(1) as f32;
+        // Inverse document frequency: how unusual each term is across the manual.
+        let rarity: HashMap<&String, f32> = terms
+            .keys()
+            .map(|t| {
+                let with = pages.iter().filter(|(_, w)| w.contains(t)).count() as f32;
+                (t, (1.0 + (pages.len() as f32 - with + 0.5) / (with + 0.5)).ln())
+            })
+            .collect();
+
+        let mut scored: Vec<(f32, usize)> = pages
+            .iter()
+            .map(|(i, words)| {
+                let length = K1 * (1.0 - B + B * words.len() as f32 / average);
+                let score = terms
+                    .iter()
+                    .map(|(t, weight)| {
+                        let n = words.iter().filter(|w| *w == t).count() as f32;
+                        weight * rarity[t] * n * (K1 + 1.0) / (n + length)
+                    })
+                    .sum::<f32>();
+                (score, *i)
             })
             .filter(|(score, _)| *score > 0.0) // drop pages with no match at all
             .collect();
 
-        // Highest score first. `total_cmp` is a safe total ordering for f32.
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        // Highest score first; ties in page order. `total_cmp` is a safe total ordering for f32.
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
 
         scored
             .into_iter()
@@ -64,6 +94,15 @@ impl Manual {
     }
 }
 
+/// How a pilot says it -> the words the manual uses.
+const SYNONYMS: &[(&str, &[&str])] = &[
+    ("step", &["sequence", "intc"]),
+    ("skip", &["sequence", "intc"]),
+    ("advance", &["sequence", "intc"]),
+    ("direct", &["intc"]),
+    ("move", &["legs"]),
+];
+
 /// Everyday words that appear on nearly every page and would drown out the real search
 /// terms in a spoken question like "what does the nacelle valve do".
 const STOPWORDS: &[&str] = &[
@@ -72,6 +111,18 @@ const STOPWORDS: &[&str] = &[
     "do", "not", "use", "used", "work", "works", "mean", "means", "explain",
 ];
 
+/// Cuts common endings so "sequenced", "sequencing" and "sequence" match.
+fn stem(word: &str) -> String {
+    let mut w = word;
+    for ending in ["ing", "ed", "es", "s", "e"] {
+        if let Some(short) = w.strip_suffix(ending).filter(|s| s.len() >= 3) {
+            w = short;
+            break;
+        }
+    }
+    w.strip_suffix('e').filter(|s| s.len() >= 3).unwrap_or(w).to_string()
+}
+
 /// Lowercases and splits on anything that isn't a letter/digit.
 /// "Nacelle Shutoff-Valve (AUTO)" -> ["nacelle", "shutoff", "valve", "auto"].
 fn tokenize(s: &str) -> Vec<String> {
@@ -79,4 +130,25 @@ fn tokenize(s: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endings_are_ignored() {
+        for w in ["sequence", "sequenced", "sequences", "sequencing"] {
+            assert_eq!(stem(w), "sequenc", "{w}");
+        }
+    }
+
+    /// The question that failed in a live session: the answer is on the sequencing and DIR INTC pages.
+    #[test]
+    fn stepping_to_a_waypoint_finds_the_right_pages() {
+        let m = Manual::load("data/c130j_manual.txt").unwrap();
+        let found = m.search("How do I step to the next waypoint?", 4).join("\n");
+        assert!(found.contains("MAN: the next waypoint") && found.contains("When the DIR INTC key is pressed"), "{}",
+            m.search("How do I step to the next waypoint?", 8).iter().map(|p| p.lines().next().unwrap()).collect::<Vec<_>>().join(" "));
+    }
 }
