@@ -371,6 +371,16 @@ mod tts_tests {
     }
 
     #[test]
+    fn thanks_and_greetings_are_small_talk() {
+        for s in ["Cheers, thanks.", "Roger that.", "Good job, mate!"] {
+            assert!(is_small_talk(s), "{s}");
+        }
+        for s in ["How do I step to the next waypoint?", "Okay, what's my fuel?"] {
+            assert!(!is_small_talk(s), "{s}");
+        }
+    }
+
+    #[test]
     fn picks_a_piper_voice_only_with_its_settings_file() {
         let dir = std::env::temp_dir().join("copilot_voice_test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -449,6 +459,17 @@ const ACK_FILE: &str = "acknowledgements.txt";
 /// Answers quicker than this (checklists, switches, navigation) need no "hang on" first.
 const ACK_AFTER: Duration = Duration::from_millis(400);
 
+/// "Cheers, thanks" or "roger that": nothing to work on, so no "standby" first.
+fn is_small_talk(said: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "cheers", "thanks", "thank", "you", "ta", "ok", "okay", "roger", "copy", "that", "good", "great", "nice",
+        "cool", "perfect", "awesome", "lovely", "job", "one", "work", "man", "mate", "boss", "buddy", "copilot",
+        "hi", "hello", "hey", "morning", "evening", "night", "goodnight", "bye", "later", "see", "ya", "very",
+        "much", "so", "all", "right", "alright", "yeah", "yep", "yup", "no", "worries",
+    ];
+    said.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).all(|w| WORDS.contains(&w))
+}
+
 /// Picks a line from the file's text, never the same one twice running. `seed` supplies the chance.
 fn pick_ack(file: &str, last: &str, seed: usize) -> Option<String> {
     let lines: Vec<&str> = file.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
@@ -469,7 +490,7 @@ async fn handle_utterance(convo: &mut Assistant, tts: &mut Speaker, samples: &[f
     tokio::pin!(answer);
     let reply = tokio::select! {
         r = &mut answer => r?,
-        _ = tokio::time::sleep(ACK_AFTER) => {
+        _ = tokio::time::sleep(ACK_AFTER), if !is_small_talk(&text) => {
             let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize / 100);
             if let Some(ack) = pick_ack(&std::fs::read_to_string(ACK_FILE).unwrap_or_default(), last_ack, seed) {
                 println!("copilot> {ack}");
