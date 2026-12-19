@@ -226,7 +226,7 @@ polling, and TTS child were compiled but **not yet exercised on real hardware**.
 
 ## 9. Known issues / risks
 
-- Telemetry bridge unverified in a live DCS session (see section 3 caveat); `LoGetMechInfo` may not support the C-130J.
+- Sending to the sim (CNI keys, switch clicks) is unconfirmed in a live session; `LoGetMechInfo` may not support the C-130J.
 - Nacelle-valve and flap values inferred, not observed.
 - Conversation history is unbounded.
 - Manual search is purely lexical.
@@ -351,8 +351,8 @@ against `claude --help` (v2.1.347) only. Expect to adjust on first real use (e.g
 
 ## 12. Gauges, navigation and CNI-MU control
 
-**Status: built from the module's own Lua and tested against stand-in UDP sockets and the real installed files.
-Not run against a live DCS session.** Use `cargo run -- dump` to verify.
+**Status:** reading (switches, position, gauges, CNI screen, LEGS page) has worked in a live session. Sending
+(CNI keys, switch clicks) has not yet been confirmed there. Use `cargo run -- dump` to see what DCS sends.
 
 ### Data flow
 ```text
@@ -382,24 +382,22 @@ can't be read the program still starts, with CNI control and indicator gauges di
 
 ### `nav.rs`
 `pos_x` (north) / `pos_z` (east) in metres, heading, ground speed and the mission route (`LoGetRoute`) give distance,
-bearing, relative bearing, ETE and remaining route length to the active waypoint. It does not know about waypoints
-entered in the CNI-MU. Callouts at the distances in `callouts.toml [navigation]`.
+bearing, relative bearing, ETE and remaining route length to the active waypoint. When the sim gives no route, it
+uses the active leg read from LEGS page 1 on the pilot's CNI (`cni_legs`), remembered with its age. Callouts at the distances in `callouts.toml [navigation]`.
 
 ### `cni.rs` and the Lua command channel
 * CNI keys are momentary buttons: press (1), hold 80 ms, release (0), 80 ms gap, queued in the Lua and paced by sim
   time via `GetDevice(dev):performClickableAction(cmd, value)` (with a fallback call form).
-* Presses come **only** from rule-matched pilot phrases beginning "CNI" (`intents::parse_cni`). The AI brains can't
-  press anything. EXEC is always its own explicit command.
+* Presses come **only** from rule-matched pilot phrases beginning "CNI" (`intents::parse_cni`). The AI cannot press CNI keys. EXEC is always its own explicit command.
 * "CNI direct to X": DIR, wait 1.2 s, check the screen shows DIRECT TO and the scratchpad is empty, type X, press
   L6 (`DIRECT_TO_KEY`, from the module's `pages/dir_intc.lua`).
 * "click <name>" (`controls.rs`): names, devices, commands and values come from the module's
   `Input/C-130J/keyboard/default.lua`; sent as `act <dev> <cmd> <value> [<release cmd> <value>]`. Only utterances
-  starting with "click" or "flip" reach it, and unclear names press nothing.
-* Switch requests from the AI: the CLI prompt lists all control names; `DO: <name>` lines in the reply are
-  executed by `assistant.rs` (exact names only, at most four). The API backend cannot operate switches.
-* Switch requests from the AI: the CLI prompt lists all control names; `DO: <name>` lines in the reply are
-  executed by `assistant.rs` (exact names only, at most four). The API backend cannot operate switches.
-* `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
+  starting with "click"/"flip", "turn"/"switch" with on/off, or otherwise clearly naming a control reach it;
+  unclear names press nothing.
+* The Lua sends `"exporter":2` in telemetry. Without it the co-pilot says DCS is running an old script instead of
+  pretending to press anything.
+$1* `ind <ids>` tells the Lua which indicators to read; it is resent every 3 s so a late-started DCS still gets it.
 
 ### First live session (startup to taxi)
 Worked: telemetry, switch positions, position, CNI screen text, overhead gauges (once the indicator parser

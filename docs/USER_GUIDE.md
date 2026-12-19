@@ -13,12 +13,13 @@ An AI "right-seat" co-pilot for the **DCS World C-130J**. You talk to it (or typ
 
 ## 1. One-time setup
 
-You need: Windows, DCS World with the C-130J module, [Rust](https://rustup.rs), and an Anthropic API key.
+You need: Windows, DCS World with the C-130J module, [Rust](https://rustup.rs), and either Claude Code (uses your Claude plan) or an Anthropic API key.
 
 ### 1.1 Get the program
 
 ```powershell
-cd C:\Users\gmtow\Documents\git\copilot
+git clone https://github.com/KilroyWasHere-cs-j/Co-pilot.git
+cd Co-pilot
 cargo build
 ```
 
@@ -43,7 +44,7 @@ count against your Claude subscription instead of separate API billing.
 
 ### 1.3 Make the manual searchable
 
-The program reads a plain-text copy of the manual. Create it once from the PDF in `module_manuals/`:
+The program reads a plain-text copy of the manual. Create it once from your own copy of the PDF, placed in `module_manuals/` (it is not included):
 
 ```powershell
 New-Item -ItemType Directory -Force data | Out-Null
@@ -59,10 +60,11 @@ This is what lets the co-pilot see your airspeed and cockpit switches.
 1. Copy `lua\copilot_export.lua` into `C:\Users\<you>\Saved Games\DCS\Scripts\`.
 2. Open `Saved Games\DCS\Scripts\Export.lua` and add this line at the **very end**:
    ```lua
-   dofile(lfs.writedir().."Scripts\\copilot_export.lua")
+   pcall(function() local l=require('lfs'); dofile(l.writedir()..[[Scripts\copilot_export.lua]]) end)
    ```
-3. Restart DCS. Re-copy the file whenever it changes: it now also reads gauges and the CNI-MU screen, and
-   accepts CNI key presses from the co-pilot on UDP port 7778.
+3. Restart DCS. Re-copy the file whenever it changes, then start a mission or rejoin the server: DCS only loads it
+   then. Besides sending data it reads gauges and the CNI-MU screen, and takes key and switch presses from the
+   co-pilot on UDP port 7778.
 
 Nothing else in your Export.lua is changed, so other export scripts keep working. If the co-pilot
 program isn't running, DCS just ignores it.
@@ -190,11 +192,11 @@ default). Turn all callouts off with `callouts.toml: enabled = false`, or for on
 | `Airdrop Setup` | CARP data entry on the CNI-MU (INIT pages 1-5). Verbal. |
 | `Airdrop Run` | Ramp and door, computer drop, CARP deviation limits, release and red light. Verbal. |
 
-All are marked **DRAFT**. To add or change checklists, see the *Checklist file format* section of Each item cites the manual page it came from, and the
-manual itself contains no checklists, so treat them as study aids, not official procedures.
+All are marked **DRAFT**. Each item cites the manual page it came from, but the manual itself contains no checklists,
+so treat them as study aids, not official procedures. To add or change one, see *Checklists* in
+[TECHNICAL.md](TECHNICAL.md): it's a short text file per checklist, no programming needed.
 
 **Ideas not built yet** are collected in [WISHLIST.md](WISHLIST.md).
-[TECHNICAL.md](TECHNICAL.md) - it's a short text file per checklist, no programming needed.
 
 ---
 
@@ -209,18 +211,15 @@ manual itself contains no checklists, so treat them as study aids, not official 
 - "CNI legs", "CNI direct", "CNI index", "CNI next page", "CNI previous", "CNI clear", "CNI delete"
 - "CNI left 3", "CNI right 1" (the line-select keys beside the screen)
 - "CNI type K S E A" (letters and digits)
-- "CNI direct to K S E A": presses DIR, types the identifier and selects the DIRECT TO line.
+- "CNI direct to K S E A": presses DIR, checks the screen and that the scratchpad is empty, types the
+  identifier and presses the bottom left key.
 - **It never presses EXEC on its own.** Check the screen, then say "CNI execute".
-- The AI brain cannot press anything; only these exact phrases do. If you ask it what is on the CNI, it reads the
-  screen text.
+- The AI cannot press CNI keys; only these phrases do. If you ask it what is on the CNI, it reads the screen text.
 
 **Switches.** Say "turn on ..." / "turn off ...", or start with "click" (or "flip") and the control's name: "click parking brake on", "click landing
 lights off", "click generator 2 on". The names are the ones in DCS's own Controls list for the C-130J. If what you
-say fits several different controls, it lists them and presses nothing. Not yet tried in the sim.
-
-You can also just talk: "taxi lights on please", or, with the AI available, "turn them off again". The AI can
-only operate switches by their exact names and is told to do so only when you ask for a change. The reply starts
-or ends with "Clicked ..." naming what was sent; it does not confirm the switch moved.
+say fits several different controls, it lists them and presses nothing. A clear name is sent at once, with no
+confirmation, including gear and fuel dump. Not yet confirmed in the sim.
 
 You can also just talk: "taxi lights on please", or, with the AI available, "turn them off again". The AI can
 only operate switches by their exact names and is told to do so only when you ask for a change. The reply starts
@@ -232,30 +231,24 @@ back as zero), so engine items are confirmed by voice.
 
 ## 6. Known limits
 
-- **Not yet flown in DCS.** The data bridge and voice path have been built and unit-tested, but not
-  verified in a live sim session. Expect a calibration pass (see below).
-- **Calibrate with `watch`.** The nacelle-valve values and the flap lever mapping are *inferred*.
-  Run `cargo run -- watch`, flip those switches in the cockpit, and compare the printed values with
-  the ones in `checklists/*.toml`.
-- **Partly tested in DCS.** Switches, position, overhead gauges and CNI screen reading worked in a first
-  session. Engine values, mission-route navigation and "CNI direct to" did not. CNI key presses, "click" and the new "CNI direct to" are untried. After installing the updated Lua, run `cargo run -- dump` in
-  the cockpit: it prints the CNI screen text, gauge and engine values. If the values look wrong, that output is
-  what's needed to fix the parsing.
-- **Navigation follows the mission route** when the sim provides one. Without it (seen on a multiplayer server),
+- **Confirmed in DCS:** switch positions, aircraft position, overhead gauges, CNI screen reading, and distance to
+  the active waypoint from the LEGS page.
+- **Not yet confirmed in DCS:** CNI key presses, "CNI direct to", switch clicking, callouts and voice.
+- **Not working:** engine NG / NP / MGT come back as zero.
+- **Calibrate with `watch`.** The nacelle-valve values and the flap lever mapping are *inferred*. Flip those
+  switches in the cockpit and compare the printed values with the ones in `checklists/*.toml`.
+- **Seeing what DCS sends:** close the co-pilot and run `cargo run -- dump`.
+$1 the mission route** when the sim provides one. Without it (seen on a multiplayer server),
   distance, course and time come from LEGS page 1 on the pilot's CNI, as of the last time it was on screen.
 - **Only some checklist items verify themselves** (engine start completion, APU RPM); the rest are spoken confirmations.
-- **Callouts are only as good as the data.** They need `alt_agl_m` (radar altitude) and the gear lever value from the
-  Lua exporter; if DCS doesn't supply them the related callouts simply never fire. Re-install the updated
-  `copilot_export.lua` (it gained `alt_agl_m`).
-- **One question at a time.** While the co-pilot is thinking (a few seconds), a new key press is ignored.
+- **Callouts are only as good as the data.** They need radar altitude and the gear lever value from the export
+  script; if DCS doesn't supply them the related callouts never fire.
+$1 at a time.** While the co-pilot is thinking (a few seconds), a new key press is ignored.
 - **It can be wrong.** It's told never to invent numbers and to say so when the manual doesn't cover
   something, but always verify against the manual for anything important.
 - **Plan usage.** Each free-form question is one Claude Code run against your plan (last 4 exchanges are replayed
   as context). Checklist commands and callouts are free.
-- **The CLI backend is not yet verified with a real login** - it was tested against a stand-in program. First real
-  run may need flag tweaks.
-
-## 7. Troubleshooting
+$1. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -274,4 +267,5 @@ back as zero), so engine items are confirmed by voice.
 ## 8. Privacy
 
 - The microphone stream is open while voice mode runs, but audio is **only kept while you hold the key**, saved to a temp file for recognition, and never uploaded.
-- Sent to Anthropic (via the claude tool or API): the recognized text, your live flight/cockpit values when Claude asks for them, and manual excerpts it searches for.
+- Sent to Anthropic (via the claude tool or API): what you said or typed, recent exchanges, your live flight and cockpit values, the
+  running checklist, manual excerpts and the list of switch names.

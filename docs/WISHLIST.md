@@ -9,12 +9,12 @@ Legend - **Needs:** what must exist first.
 
 ## 0. Verification debts (not features, but everything below depends on them)
 
-- [ ] **First live-sim session.** Install the Lua, run `cargo run -- watch`, and confirm every exported value
-  moves when you flip the control. Never yet run in DCS.
-- [ ] **Calibrate the inferred values:** nacelle shutoff valve (CLOSE / AUTO / OPEN), flap lever -> percent,
+- [x] **First live-sim session.** Switches, position, gauges, CNI screen and LEGS reading worked.
+- [ ] **Confirm sending works:** CNI key presses, "CNI direct to" and switch clicking.
+$1 the inferred values:** nacelle shutoff valve (CLOSE / AUTO / OPEN), flap lever -> percent,
   APU bleed button (355, may be momentary), battery / generator / external-power switch polarity, parking brake.
 - [ ] **Confirm radar altitude** (`alt_agl_m`) and the gear lever value are actually reported for the C-130J.
-- [ ] **Real `claude` login test** of the CLI backend (`claude auth login`), then check flag compatibility and latency.
+- [x] **Real `claude` login test** of the CLI backend.
 - [ ] **Exercise voice on hardware:** microphone capture, global push-to-talk key, and spoken replies.
 
 ## 1. Easy - data or config only
@@ -57,22 +57,21 @@ Legend - **Needs:** what must exist first.
 
 ## 3. Bigger
 
-- [ ] **Cockpit actions.** The co-pilot flips switches ("set the nacelle valves to AUTO", "start engine 3").
-  **Needs:** a return channel into DCS (a Lua UDP listener calling `performClickableAction` with the device and
-  command IDs from the module's `command_defs.lua` / `devices.lua`) and a confirm-before-act step. Highest value
-  and highest risk; do it after the read-only side is verified.
-- [ ] **Hands-free checklist flow.** The co-pilot performs the checklist items itself and reports, instead of
+- [~] **Cockpit actions.** *Built, unconfirmed in the sim.* Switches by name or in context. **Left:** confirm it works;
+  multi-step actions ("start engine 3"); a confirm step for risky controls.
+$1 checklist flow.** The co-pilot performs the checklist items itself and reports, instead of
   only reading them out.
 - [ ] **Joystick / HOTAS push-to-talk.** Read a DirectInput button directly instead of needing it mapped to a key.
 - [~] **Navigation help.** *Built, unverified in a live sim.* Distance / bearing / ETE / ground speed to the active
   waypoint of the MISSION route, 10 nm and 1 nm callouts, CNI-MU key presses and "CNI direct to ...".
   **Left:** see the mission-flow item below (fuel-at-waypoint also open); you plan routes in the mission editor,
-  so building or editing routes by voice is deliberately NOT planned.
+  so building routes by voice is not planned. Moving waypoints in the CNI is wanted: see below.
 - [ ] **Mission-flow assistant (CARP setup, waypoint stepping, autopilot).** *Top priority; the plan is that you
   build routes in the mission editor and the co-pilot flies the cockpit side.* Four parts that build on each other:
   1. **Read the CNI-MU's flight plan** (LEGS pages) so "next waypoint" matches what the aircraft is really flying,
      not just the mission route. Everything below depends on this and on `cargo run -- dump` output from a live sim.
-  2. **Step through the waypoints.** Announce the leg ("waypoint 3, KSEA, heading 090, 42 miles"), sequence the active
+  Moving waypoints and CARP setup are the two parts wanted first.
+$1 Announce the leg ("waypoint 3, KSEA, heading 090, 42 miles"), sequence the active
      waypoint as you pass it, and be able to say "CNI direct to waypoint N" by name or number from the route.
   3. **CARP setup.** Walk the CARP INIT 1/5 .. 5/5 and PROG pages (manual p.292-307): enter drop zone, wind,
      load data from the mission, read each page back to check it, and stop before EXEC for your OK. Then live
@@ -97,5 +96,4 @@ Legend - **Needs:** what must exist first.
 - [ ] Conversation history is unbounded on the API backend; add summarising or trimming.
 - [ ] Retry / back-off on API errors.
 - [ ] Voice loop is half-duplex: a key press while a question is being processed is ignored.
-- [ ] Commit the manual PDF or keep it out of git? (Currently left out: it's a commercial document.)
 - [ ] Automated end-to-end test using a recorded telemetry file (replay a landing and assert the callouts).
